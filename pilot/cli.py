@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.adapters import get_adapter
+from pilot.agents import build_handoff_brief, check_agent_guard
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
 from pilot.commands import dispatch_slash_command
 from pilot.docs_engine import check_doc_drift, generate_handover
@@ -22,6 +23,7 @@ from pilot.installer import (
 )
 from pilot.security import evaluate_hook_policy
 from pilot.session import session_end, session_start
+from pilot.skills import switch_skills_for_task
 from pilot.state_machine import (
     generate_rules_report,
     record_user_approval,
@@ -34,6 +36,15 @@ from pilot.verifier import run_verifier
 
 def _emit(command: str, ok: bool, data: Any = None, error: str | None = None) -> None:
     print(json.dumps({"ok": ok, "command": command, "data": data, "error": error}))
+
+
+def _default_skill_dirs(root: Path) -> list[Path]:
+    """Return standard project and global skill directories."""
+    return [
+        root / ".agents" / "skills",
+        root / "skills",
+        Path.home() / ".agent" / "skills",
+    ]
 
 
 def _auto_checkpoint(
@@ -177,6 +188,27 @@ def main(argv: list[str] | None = None) -> int:
     p_docs_drift = docs_sub.add_parser("check-drift")
     p_docs_drift.add_argument("--json", action="store_true")
 
+    p_skills = sub.add_parser("skills")
+    skills_sub = p_skills.add_subparsers(dest="skills_command", required=True)
+    p_skills_switch = skills_sub.add_parser("switch")
+    p_skills_switch.add_argument("--agent", required=True)
+    p_skills_switch.add_argument("--task", required=True)
+    p_skills_switch.add_argument("--json", action="store_true")
+
+    p_team = sub.add_parser("team")
+    team_sub = p_team.add_subparsers(dest="team_command", required=True)
+    p_team_brief = team_sub.add_parser("brief")
+    p_team_brief.add_argument("--agent", required=True)
+    p_team_brief.add_argument("--objective", required=True)
+    p_team_brief.add_argument("--output-format", default="Summary")
+    p_team_brief.add_argument("--json", action="store_true")
+    p_team_guard = team_sub.add_parser("guard")
+    p_team_guard.add_argument("--agent", required=True)
+    p_team_guard.add_argument("--step", required=True, type=int)
+    p_team_guard.add_argument("--action", required=True)
+    p_team_guard.add_argument("--recent", default="")
+    p_team_guard.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     agent_dir = root / ".agent"
@@ -291,6 +323,38 @@ def main(argv: list[str] | None = None) -> int:
                         "has_drift": bool(warnings),
                     },
                 )
+                return 0
+
+        if args.command == "skills":
+            if args.skills_command == "switch":
+                result = switch_skills_for_task(
+                    args.task,
+                    args.agent,
+                    _default_skill_dirs(root),
+                )
+                _emit("skills", True, result)
+                return 0
+
+        if args.command == "team":
+            if args.team_command == "brief":
+                brief = build_handoff_brief(
+                    args.agent,
+                    objective=args.objective,
+                    output_format=args.output_format,
+                    project_root=root,
+                    skill_dirs=_default_skill_dirs(root),
+                )
+                _emit("team", True, brief)
+                return 0
+            if args.team_command == "guard":
+                recent = [item.strip() for item in args.recent.split(",") if item.strip()]
+                guard = check_agent_guard(
+                    args.agent,
+                    step_count=args.step,
+                    action=args.action,
+                    recent_actions=recent,
+                )
+                _emit("team", True, guard)
                 return 0
 
     except Exception as exc:

@@ -19,6 +19,11 @@ _RISKY_PATTERNS = (
     re.compile(r"\bcurl\b.*\|\s*(sh|bash)\b", re.IGNORECASE),
     re.compile(r"\brm\s+-rf\s+/", re.IGNORECASE),
     re.compile(r"cat\s+.*\.env\b", re.IGNORECASE),
+    re.compile(r"subprocess\."),
+    re.compile(r"\beval\("),
+    re.compile(r"\bexec\("),
+    re.compile(r"urllib\.request"),
+    re.compile(r"requests\.(get|post|put)"),
 )
 
 
@@ -242,3 +247,122 @@ def jit_select_skills(
 
     scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
     return [row[2] for row in scored]
+
+
+def _parse_frontmatter_tags(raw: str) -> list[str]:
+    """Parse inline YAML list or comma-separated tags string."""
+    cleaned = raw.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    return [
+        t.strip().strip("'\"") for t in cleaned.split(",") if t.strip().strip("'\"")
+    ]
+
+
+def parse_skill_frontmatter(skill_md_path: Path) -> dict[str, Any]:
+    """Parse YAML-like frontmatter (name, description, tags) without loading full body."""
+    name = skill_md_path.parent.name
+    description = ""
+    tags: list[str] = []
+    in_tags_list = False
+
+    with skill_md_path.open("r", encoding="utf-8", errors="replace") as fh:
+        first = fh.readline()
+        if first.strip() == "---":
+            for line in fh:
+                stripped = line.strip()
+                if stripped == "---":
+                    break
+                if in_tags_list and stripped.startswith("- "):
+                    val = stripped[2:].strip().strip("'\"")
+                    if val:
+                        tags.append(val)
+                    continue
+                in_tags_list = False
+                if ":" not in stripped:
+                    continue
+                key, raw_val = stripped.split(":", 1)
+                key = key.strip().lower()
+                val = raw_val.strip().strip("'\"")
+                if key == "name" and val:
+                    name = val
+                elif key == "description":
+                    description = val
+                elif key == "tags":
+                    if val:
+                        tags = _parse_frontmatter_tags(val)
+                    else:
+                        in_tags_list = True
+
+    return {
+        "name": name,
+        "description": description,
+        "tags": tags,
+        "path": str(skill_md_path),
+        "bytes": skill_md_path.stat().st_size,
+    }
+
+
+def build_skill_catalog(skill_dirs: list[Path]) -> list[dict[str, Any]]:
+    """Scan skill_dirs for */SKILL.md and return Level-1 metadata entries."""
+    catalog: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for skill_dir in skill_dirs:
+        if not skill_dir.is_dir():
+            continue
+        for skill_md in sorted(skill_dir.glob("*/SKILL.md")):
+            entry = parse_skill_frontmatter(skill_md)
+            if entry["name"] in seen_names:
+                continue
+            seen_names.add(entry["name"])
+            catalog.append(entry)
+    return catalog
+
+
+def _resolve_skill_allowlist(agent_name: str, allowlist: list[str] | None) -> set[str]:
+    """Return normalized skill allowlist from explicit list or agent roster."""
+    if allowlist is not None:
+        return {s.strip() for s in allowlist if s.strip()}
+    from pilot.agents import load_roster
+
+    roster = load_roster()
+    spec = roster.get(agent_name, {})
+    return {str(s).strip() for s in spec.get("skills", []) if str(s).strip()}
+
+
+def switch_skills_for_task(
+    task_text: str,
+    agent_name: str,
+    skill_dirs: list[Path],
+    max_bytes: int = 16384,
+    allowlist: list[str] | None = None,
+) -> dict[str, Any]:
+    """Score catalog entries against task_text + allowlist and select within max_bytes."""
+    catalog = build_skill_catalog(skill_dirs)
+    task_tokens = _tokenize(task_text)
+    allowed = _resolve_skill_allowlist(agent_name, allowlist)
+
+    scored: list[tuple[int, int, str, dict[str, Any]]] = []
+    for entry in catalog:
+        parts = [entry["name"], entry["description"], *entry.get("tags", [])]
+        item_tokens = _tokenize(" ".join(parts))
+        score = len(task_tokens & item_tokens)
+        if entry["name"] in allowed:
+            score += 2
+        if score > 0:
+            scored.append((-score, int(entry["bytes"]), entry["name"], entry))
+
+    scored.sort(key=lambda row: (row[0], row[1], row[2]))
+
+    selected: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    total_bytes = 0
+    for _, _, _, entry in scored:
+        entry_bytes = int(entry["bytes"])
+        if total_bytes + entry_bytes <= max_bytes:
+            selected.append(entry)
+            total_bytes += entry_bytes
+        else:
+            dropped.append(entry)
+
+    return {"selected": selected, "dropped": dropped, "total_bytes": total_bytes}

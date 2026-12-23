@@ -37,6 +37,10 @@ def build_handoff_brief(
     objective: str,
     output_format: str,
     shared_files: list[str] | None = None,
+    project_root: Path | None = None,
+    global_dir: Path | None = None,
+    skill_dirs: list[Path] | None = None,
+    task_text: str = "",
 ) -> dict[str, Any]:
     """Build a structured handoff brief passing file names, never summaries."""
     spec = get_specialist(specialist_name)
@@ -44,6 +48,36 @@ def build_handoff_brief(
         shared_files
         or [".agent/constitution.md", ".agent/decisions.json", ".agent/docs/README.md"]
     )
+    base_global = global_dir if global_dir is not None else (Path.home() / ".agent")
+    private_memory_path = str(base_global / "agents" / specialist_name / "memory")
+
+    state: dict[str, Any] = {}
+    if project_root is not None:
+        state = read_json(project_root / ".agent" / "state.json", {})
+
+    effective_skill_dirs = (
+        skill_dirs
+        if skill_dirs is not None
+        else ([project_root / "skills"] if project_root is not None else [])
+    )
+    skill_paths: list[str] = []
+    if effective_skill_dirs:
+        from pilot.skills import switch_skills_for_task
+
+        switched = switch_skills_for_task(
+            task_text or objective,
+            specialist_name,
+            effective_skill_dirs,
+            allowlist=list(spec.get("skills", [])),
+        )
+        skill_paths = [str(item["path"]) for item in switched.get("selected", [])]
+
+    review_stats = state.get("review_stats", {})
+    skip_review_recommended = bool(
+        isinstance(review_stats, dict)
+        and review_stats.get("recommend_dial_down", False)
+    )
+
     return {
         "agent": specialist_name,
         "role": spec["role"],
@@ -55,6 +89,11 @@ def build_handoff_brief(
         "internet_allowed": spec["internet"],
         "skills": spec["skills"],
         "read_files": files,
+        "skill_paths": skill_paths,
+        "private_memory_path": private_memory_path,
+        "single_writer_owner": state.get("single_writer_owner"),
+        "active_run_id": state.get("active_run_id"),
+        "skip_review_recommended": skip_review_recommended,
     }
 
 
@@ -141,6 +180,15 @@ def check_agent_guard(
         and recent_actions[-2] == action
     ):
         return _stuck_result(f"Repeated action loop detected: {action}")
+    if (
+        len(recent_actions) >= 3
+        and recent_actions[-1] != action
+        and recent_actions[-2] == action
+        and recent_actions[-3] == recent_actions[-1]
+    ):
+        return _stuck_result(
+            f"Alternating action loop detected: {recent_actions[-1]} <-> {action}"
+        )
     effective_path = _extract_target_path(action, target_path)
     if effective_path is not None and not _path_allowed(
         effective_path, spec.get("write_paths", [])

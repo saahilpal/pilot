@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from pilot.agents import _path_allowed, load_roster
 from pilot.storage import read_json
 
 _SECRET_ENV_RE = re.compile(
@@ -57,10 +58,6 @@ _PROTECTED_STATE_FILES = frozenset(
         ".agent/approvals.json",
         ".agent/.state.seal.json",
     }
-)
-
-_READ_ONLY_AGENTS = frozenset(
-    {"researcher", "reviewer", "security", "performance", "architect"}
 )
 
 
@@ -134,17 +131,15 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             if any(norm == s or norm.endswith(f"/{s}") for s in _PROTECTED_STATE_FILES):
                 return False, f"Agents cannot directly write protected state file: {p}"
 
-    if agent_name in _READ_ONLY_AGENTS:
-        if agent_name == "researcher" and all(
-            ".agent/notes/researcher" in p.replace("\\", "/") for p in target_paths
+    roster = load_roster()
+    if agent_name in roster:
+        write_paths = list(roster[agent_name].get("write_paths", []))
+        if not write_paths:
+            return False, f"Agent '{agent_name}' is read-only on project files."
+        if target_paths and not all(
+            _path_allowed(p, write_paths) for p in target_paths
         ):
-            return True, "ok"
-        return False, f"Agent '{agent_name}' is read-only on project files."
-
-    if agent_name == "docs" and not all(
-        ".agent/docs" in p.replace("\\", "/") for p in target_paths
-    ):
-        return False, "Docs agent may write only under .agent/docs/."
+            return False, f"Agent '{agent_name}' cannot write outside {write_paths}."
 
     agent_dir = project_root / ".agent"
     state = read_json(agent_dir / "state.json", {})
