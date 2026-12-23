@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -10,6 +11,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+SEALED_STATE_FILES = ("state.json", "decisions.json", "features.json", "approvals.json")
+_SEAL_FILENAME = ".state.seal.json"
 
 _FORBIDDEN_LOG_KEYS = frozenset(
     {"token", "tokens", "cost", "usd", "price", "secret", "password", "api_key"}
@@ -95,6 +99,53 @@ def read_json(path: Path, default: Any = None) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _sha256_bytes(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def seal_state_files(agent_dir: Path) -> dict[str, str]:
+    """Compute SHA-256 of each existing sealed state file and write .state.seal.json."""
+    hashes: dict[str, str] = {}
+    for name in SEALED_STATE_FILES:
+        file_path = agent_dir / name
+        if file_path.exists():
+            hashes[name] = _sha256_bytes(file_path)
+    seal_payload = {
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "files": hashes,
+    }
+    write_json_atomic(agent_dir / _SEAL_FILENAME, seal_payload)
+    return hashes
+
+
+def verify_state_integrity(agent_dir: Path) -> tuple[bool, list[str]]:
+    """Verify sealed state files against .state.seal.json. Returns (ok, errors)."""
+    seal_path = agent_dir / _SEAL_FILENAME
+    if not seal_path.exists():
+        return True, []
+    try:
+        seal_data = read_json(seal_path, {})
+    except Exception as exc:
+        return False, [f"Invalid seal file: {exc}"]
+    if not isinstance(seal_data, dict):
+        return False, ["Invalid seal file format."]
+    hashes = seal_data.get("files") or seal_data.get("hashes") or seal_data
+    if not isinstance(hashes, dict):
+        return False, ["Invalid seal hashes mapping."]
+
+    errors: list[str] = []
+    for name, expected_sha in hashes.items():
+        if name not in SEALED_STATE_FILES:
+            continue
+        file_path = agent_dir / name
+        if not file_path.exists():
+            errors.append(f"Missing sealed state file: {name}")
+            continue
+        if _sha256_bytes(file_path) != expected_sha:
+            errors.append(f"State file tampered (SHA-256 mismatch): {name}")
+    return len(errors) == 0, errors
+
+
 def write_json_atomic(path: Path, data: Any) -> None:
     """Atomically write JSON via a same-directory temp file and os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +161,13 @@ def write_json_atomic(path: Path, data: Any) -> None:
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
+
+    if (
+        path.name in SEALED_STATE_FILES
+        and path.parent.name == ".agent"
+        and (path.parent / _SEAL_FILENAME).exists()
+    ):
+        seal_state_files(path.parent)
 
 
 def _scrub_value(value: Any) -> Any:

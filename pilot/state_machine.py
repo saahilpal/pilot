@@ -7,7 +7,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from pilot.storage import project_lock, read_json, write_json_atomic
+from pilot.storage import (
+    project_lock,
+    read_json,
+    verify_state_integrity,
+    write_json_atomic,
+)
 
 PHASES = ("Discover", "Document", "Approve", "Build", "Verify", "Ship")
 REQUIRED_DOCS = (
@@ -68,6 +73,10 @@ def can_transition(
     agent_dir: Path, target_phase: str, user_signoff: bool = False
 ) -> tuple[bool, list[str]]:
     """Evaluate phase transition gates without mutating state."""
+    integrity_ok, integrity_errors = verify_state_integrity(agent_dir)
+    if not integrity_ok:
+        return False, integrity_errors
+
     state = read_json(agent_dir / "state.json", {})
     current = state.get("phase", "Discover")
     if target_phase not in PHASES:
@@ -134,6 +143,25 @@ def transition_phase(
         state = read_json(agent_dir / "state.json", {})
         state["phase"] = target_phase
         write_json_atomic(agent_dir / "state.json", state)
+    return state
+
+
+def start_new_cycle(agent_dir: Path, version: str) -> dict[str, Any]:
+    """Reopen Discover for a new cycle once the current cycle is in Ship."""
+    with project_lock(agent_dir):
+        state = read_json(agent_dir / "state.json", {})
+        current = state.get("phase")
+        if current != "Ship":
+            raise ValueError(
+                f"Cannot start new cycle from phase {current!r}; must be 'Ship'."
+            )
+        state["phase"] = "Discover"
+        state["cycle"] = version
+        state["discover_topic_index"] = 0
+        state["extra_topics_approved"] = False
+        state["docs_reviewed"] = False
+        write_json_atomic(agent_dir / "state.json", state)
+        write_json_atomic(agent_dir / "approvals.json", {"approvals": {}})
     return state
 
 

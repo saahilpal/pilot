@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
+from pilot.cli import main as cli_main
 from pilot.state_machine import (
     REQUIRED_DOCS,
     can_transition,
     generate_rules_report,
     record_user_approval,
+    start_new_cycle,
     transition_phase,
     verify_doc_approvals,
 )
-from pilot.storage import FileLock, regenerate_views, write_json_atomic
+from pilot.storage import FileLock, read_json, regenerate_views, write_json_atomic
 
 
 def _seed_project(root: Path) -> Path:
@@ -122,6 +126,62 @@ class TestStateMachineAndApprovals(unittest.TestCase):
             report = generate_rules_report(agent)
             self.assertTrue(report["all_base_topics_asked"])
             self.assertEqual(report["open_decisions"], 0)
+
+    def test_cycle_new_reopens_discover(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = _seed_project(root)
+
+            # Cannot start a new cycle when phase is not Ship
+            with self.assertRaises(ValueError):
+                start_new_cycle(agent, "v0.2")
+
+            # Seed Ship phase and existing approvals
+            for doc in REQUIRED_DOCS:
+                record_user_approval(agent, doc)
+            write_json_atomic(
+                agent / "state.json",
+                {
+                    "phase": "Ship",
+                    "discover_topic_index": 13,
+                    "extra_topics_approved": True,
+                    "docs_reviewed": True,
+                },
+            )
+
+            state = start_new_cycle(agent, "v0.2")
+            self.assertEqual(state["phase"], "Discover")
+            self.assertEqual(state["cycle"], "v0.2")
+            self.assertEqual(state["discover_topic_index"], 0)
+            self.assertFalse(state["extra_topics_approved"])
+            self.assertFalse(state["docs_reviewed"])
+            self.assertEqual(read_json(agent / "approvals.json", {}), {"approvals": {}})
+
+            persisted = read_json(agent / "state.json", {})
+            self.assertEqual(persisted["phase"], "Discover")
+            self.assertEqual(persisted["cycle"], "v0.2")
+
+            # CLI `pilot cycle new v0.2 --json` from Ship
+            write_json_atomic(
+                agent / "state.json",
+                {
+                    "phase": "Ship",
+                    "discover_topic_index": 13,
+                    "extra_topics_approved": True,
+                    "docs_reviewed": True,
+                },
+            )
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(["--root", str(root), "cycle", "new", "v0.2", "--json"])
+            self.assertEqual(rc, 0)
+
+            cli_state = read_json(agent / "state.json", {})
+            self.assertEqual(cli_state["phase"], "Discover")
+            self.assertEqual(cli_state["cycle"], "v0.2")
+            self.assertEqual(cli_state["discover_topic_index"], 0)
+            self.assertFalse(cli_state["extra_topics_approved"])
+            self.assertFalse(cli_state["docs_reviewed"])
 
 
 if __name__ == "__main__":

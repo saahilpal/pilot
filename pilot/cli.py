@@ -22,14 +22,72 @@ from pilot.security import evaluate_hook_policy
 from pilot.state_machine import (
     generate_rules_report,
     record_user_approval,
+    start_new_cycle,
     transition_phase,
 )
-from pilot.storage import append_event, read_json
+from pilot.storage import append_event, project_lock, read_json, write_json_atomic
 from pilot.verifier import run_verifier
 
 
 def _emit(command: str, ok: bool, data: Any = None, error: str | None = None) -> None:
     print(json.dumps({"ok": ok, "command": command, "data": data, "error": error}))
+
+
+def _auto_checkpoint(
+    agent_dir: Path,
+    step: str,
+    next_action: str,
+    active_agent: str = "main",
+) -> None:
+    run_id = read_json(agent_dir / "state.json", {}).get("active_run_id") or "default"
+    write_checkpoint(
+        agent_dir,
+        run_id,
+        step=step,
+        next_action=next_action,
+        active_agent=active_agent,
+    )
+
+
+def _handle_writer(agent_dir: Path, writer_cmd: str, agent: str | None) -> int:
+    if writer_cmd == "status":
+        state = read_json(agent_dir / "state.json", {})
+        _emit("writer", True, {"action": "status", "single_writer_owner": state.get("single_writer_owner")})
+        return 0
+
+    with project_lock(agent_dir):
+        state = read_json(agent_dir / "state.json", {})
+        owner = state.get("single_writer_owner")
+        if writer_cmd == "acquire":
+            if owner is not None and owner != agent:
+                _emit(
+                    "writer",
+                    False,
+                    {"single_writer_owner": owner},
+                    f"Single-writer lock already held by '{owner}'",
+                )
+                return 1
+            state["single_writer_owner"] = agent
+            write_json_atomic(agent_dir / "state.json", state)
+        elif writer_cmd == "release":
+            if owner is not None and owner != agent:
+                _emit(
+                    "writer",
+                    False,
+                    {"single_writer_owner": owner},
+                    f"Single-writer lock held by '{owner}', not '{agent}'",
+                )
+                return 1
+            state["single_writer_owner"] = None
+            write_json_atomic(agent_dir / "state.json", state)
+
+    if writer_cmd == "acquire":
+        _auto_checkpoint(agent_dir, f"writer:acquire:{agent}", f"Implement as {agent}", active_agent=str(agent))
+        _emit("writer", True, {"action": "acquire", "single_writer_owner": agent})
+    else:
+        _auto_checkpoint(agent_dir, f"writer:release:{agent}", "Assign next writer or verify")
+        _emit("writer", True, {"action": "release", "single_writer_owner": None})
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,6 +136,32 @@ def main(argv: list[str] | None = None) -> int:
     p_hook.add_argument("--app", required=True)
     p_hook.add_argument("--post", action="store_true")
 
+    p_cycle = sub.add_parser("cycle")
+    cycle_sub = p_cycle.add_subparsers(dest="cycle_command", required=True)
+    p_cycle_new = cycle_sub.add_parser("new")
+    p_cycle_new.add_argument("version")
+    p_cycle_new.add_argument("--json", action="store_true")
+
+    p_writer = sub.add_parser("writer")
+    writer_sub = p_writer.add_subparsers(dest="writer_command", required=True)
+    p_writer_acq = writer_sub.add_parser("acquire")
+    p_writer_acq.add_argument("agent")
+    p_writer_acq.add_argument("--json", action="store_true")
+    p_writer_rel = writer_sub.add_parser("release")
+    p_writer_rel.add_argument("agent")
+    p_writer_rel.add_argument("--json", action="store_true")
+    p_writer_status = writer_sub.add_parser("status")
+    p_writer_status.add_argument("--json", action="store_true")
+
+    p_session = sub.add_parser("session")
+    session_sub = p_session.add_subparsers(dest="session_command", required=True)
+    p_sess_start = session_sub.add_parser("start")
+    p_sess_start.add_argument("--smoke", default=None)
+    p_sess_start.add_argument("--json", action="store_true")
+    p_sess_end = session_sub.add_parser("end")
+    p_sess_end.add_argument("--summary", required=True)
+    p_sess_end.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     agent_dir = root / ".agent"
@@ -91,16 +175,23 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "phase":
             state = transition_phase(agent_dir, args.target, user_signoff=args.signoff)
+            _auto_checkpoint(agent_dir, f"phase:{args.target}", f"Continue in {args.target}")
             _emit("phase", True, state)
             return 0
 
         if args.command == "approve":
             entry = record_user_approval(agent_dir, args.doc)
+            _auto_checkpoint(agent_dir, f"approve:{args.doc}", "Check remaining approvals or transition to Build")
             _emit("approve", True, {"doc": args.doc, "approval": entry})
             return 0
 
         if args.command == "verify":
             res = run_verifier(root, feature_ids=args.features)
+            _auto_checkpoint(
+                agent_dir,
+                f"verify:{res['status']}",
+                "Transition to Ship" if res["ok"] else "Fix failing checks",
+            )
             _emit("verify", res["ok"], res, None if res["ok"] else "Verification failed")
             return 0 if res["ok"] else 1
 
@@ -138,6 +229,30 @@ def main(argv: list[str] | None = None) -> int:
                 print(reason, file=sys.stderr)
                 return 2
             return 0
+
+        if args.command == "cycle":
+            if args.cycle_command == "new":
+                state = start_new_cycle(agent_dir, args.version)
+                _auto_checkpoint(agent_dir, f"cycle:new:{args.version}", "Start Discover topics")
+                _emit("cycle", True, state)
+                return 0
+
+        if args.command == "writer":
+            return _handle_writer(
+                agent_dir,
+                args.writer_command,
+                getattr(args, "agent", None),
+            )
+
+        if args.command == "session":
+            if args.session_command == "start":
+                res = session_start(root, smoke_cmd=args.smoke)
+                _emit("session", bool(res.get("ok")), res, None if res.get("ok") else "Smoke check failed")
+                return 0 if res.get("ok") else 1
+            if args.session_command == "end":
+                path = session_end(root, args.summary)
+                _emit("session", True, {"progress_path": str(path), "summary": args.summary})
+                return 0
 
     except Exception as exc:
         _emit(args.command, False, None, str(exc))

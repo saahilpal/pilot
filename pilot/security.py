@@ -49,6 +49,15 @@ _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bcurl\b.*\|\s*(sh|bash)\b"),
 )
 _LOCKED_PATH_PARTS = ("/.agent/policy/", "\\.agent\\policy\\", "policy.toml")
+_PROTECTED_STATE_FILES = frozenset(
+    {
+        ".agent/state.json",
+        ".agent/decisions.json",
+        ".agent/features.json",
+        ".agent/approvals.json",
+        ".agent/.state.seal.json",
+    }
+)
 
 _READ_ONLY_AGENTS = frozenset(
     {"researcher", "reviewer", "security", "performance", "architect"}
@@ -118,6 +127,12 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
 
     if not is_write:
         return True, "ok"
+
+    if agent_name != "user":
+        for p in target_paths:
+            norm = p.replace("\\", "/")
+            if any(norm == s or norm.endswith(f"/{s}") for s in _PROTECTED_STATE_FILES):
+                return False, f"Agents cannot directly write protected state file: {p}"
 
     if agent_name in _READ_ONLY_AGENTS:
         if agent_name == "researcher" and all(
