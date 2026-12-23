@@ -1,0 +1,68 @@
+"""Claude Code adapter (.claude/settings.json hooks + CLAUDE.md)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from pilot.adapters.base import AppAdapter, HookEvent, is_write_tool
+
+
+class ClaudeAdapter(AppAdapter):
+    name = "claude"
+
+    def detect(self, home_dir: Path, project_root: Path) -> bool:
+        return (
+            shutil.which("claude") is not None
+            or (home_dir / ".claude").exists()
+            or (project_root / ".claude").exists()
+        )
+
+    def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
+        tool_name = str(payload.get("tool_name") or "")
+        tool_input = payload.get("tool_input") or {}
+        paths: list[str] = []
+        for key in ("file_path", "path", "TargetFile", "Path"):
+            if tool_input.get(key):
+                paths.append(str(tool_input[key]))
+        command = str(tool_input.get("command") or tool_input.get("CommandLine") or "")
+        agent_name = str(
+            payload.get("subagent_type") or payload.get("agent_name") or "main"
+        )
+        return HookEvent(
+            app="claude",
+            lifecycle=str(payload.get("hook_event_name") or "PreToolUse"),
+            agent_name=agent_name,
+            tool_name=tool_name,
+            target_paths=paths,
+            command=command,
+            is_write=is_write_tool(tool_name),
+            raw=payload,
+        )
+
+    def build_config_files(
+        self, python_cmd: str, project_root: Path
+    ) -> dict[Path, str]:
+        hook_cmd = f"{python_cmd} -m pilot.cli hook --app claude"
+        settings = {
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": ".*",
+                        "hooks": [{"type": "command", "command": hook_cmd}],
+                    }
+                ]
+            }
+        }
+        instructions = (
+            "# Pilot (Claude Code)\n\n"
+            "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
+            "Never run `pilot approve`. Only the user approves.\n"
+        )
+        return {
+            project_root / ".claude" / "settings.json": json.dumps(settings, indent=2)
+            + "\n",
+            project_root / "CLAUDE.md": instructions,
+        }

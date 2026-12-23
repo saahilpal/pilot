@@ -1,0 +1,63 @@
+"""Codex CLI adapter (.codex/hooks.json, .codex/agents/, AGENTS.md)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from pilot.adapters.base import AppAdapter, HookEvent, is_write_tool
+
+
+class CodexAdapter(AppAdapter):
+    name = "codex"
+
+    def detect(self, home_dir: Path, project_root: Path) -> bool:
+        return (
+            shutil.which("codex") is not None
+            or (home_dir / ".codex").exists()
+            or (project_root / ".codex").exists()
+        )
+
+    def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
+        tool_name = str(payload.get("tool") or payload.get("tool_name") or "")
+        args = payload.get("arguments") or payload.get("input") or {}
+        paths: list[str] = []
+        for key in ("path", "file_path", "file"):
+            if args.get(key):
+                paths.append(str(args[key]))
+        command = str(args.get("command") or payload.get("command") or "")
+        agent_name = str(payload.get("agent") or payload.get("agent_name") or "main")
+        return HookEvent(
+            app="codex",
+            lifecycle=str(payload.get("event") or "PreToolUse"),
+            agent_name=agent_name,
+            tool_name=tool_name,
+            target_paths=paths,
+            command=command,
+            is_write=is_write_tool(tool_name),
+            raw=payload,
+        )
+
+    def build_config_files(
+        self, python_cmd: str, project_root: Path
+    ) -> dict[Path, str]:
+        hook_cmd = f"{python_cmd} -m pilot.cli hook --app codex"
+        hooks = {
+            "hooks": {
+                "PreToolUse": [{"command": hook_cmd}],
+                "PostToolUse": [
+                    {"command": f"{python_cmd} -m pilot.cli hook --app codex --post"}
+                ],
+            }
+        }
+        agents_md = (
+            "# Pilot (Codex CLI)\n\n"
+            "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
+            "Only one agent writes source code at a time. Never edit `.agent/approvals.json`.\n"
+        )
+        return {
+            project_root / ".codex" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
+            project_root / "AGENTS.md": agents_md,
+        }

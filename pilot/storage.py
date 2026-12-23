@@ -1,0 +1,160 @@
+"""Cross-platform atomic JSON storage, file locking, Markdown views, and JSONL logging."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+_FORBIDDEN_LOG_KEYS = frozenset(
+    {"token", "tokens", "cost", "usd", "price", "secret", "password", "api_key"}
+)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+class FileLock:
+    """Cross-platform lockfile using atomic O_CREAT | O_EXCL with stale-lock recovery."""
+
+    def __init__(self, lock_path: Path, timeout_s: float = 5.0, stale_s: float = 30.0) -> None:
+        self.lock_path = Path(lock_path)
+        self.timeout_s = timeout_s
+        self.stale_s = stale_s
+
+    def acquire(self) -> None:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.timeout_s
+        while True:
+            try:
+                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                try:
+                    os.write(fd, f"{os.getpid()}\n{time.time()}\n".encode())
+                finally:
+                    os.close(fd)
+                return
+            except FileExistsError:
+                if self._try_clear_stale():
+                    continue
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out waiting for lock: {self.lock_path}")
+                time.sleep(0.02)
+
+    def _try_clear_stale(self) -> bool:
+        try:
+            raw = self.lock_path.read_text(encoding="utf-8").splitlines()
+            pid = int(raw[0]) if raw else -1
+            created = float(raw[1]) if len(raw) > 1 else 0.0
+        except (OSError, ValueError):
+            return False
+        if (time.time() - created) > self.stale_s and not _pid_alive(pid):
+            try:
+                self.lock_path.unlink()
+                return True
+            except OSError:
+                return False
+        return False
+
+    def release(self) -> None:
+        try:
+            self.lock_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def __enter__(self) -> FileLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
+@contextmanager
+def project_lock(agent_dir: Path) -> Iterator[None]:
+    """Acquire the per-project state lock."""
+    with FileLock(agent_dir / ".state.lock"):
+        yield
+
+
+def read_json(path: Path, default: Any = None) -> Any:
+    """Read JSON from path, returning default if missing."""
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    """Atomically write JSON via a same-directory temp file and os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(str(tmp_path), str(path))
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _scrub_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: _scrub_value(v)
+            for k, v in value.items()
+            if k.lower() not in _FORBIDDEN_LOG_KEYS
+        }
+    if isinstance(value, list):
+        return [_scrub_value(item) for item in value]
+    return value
+
+
+def append_event(agent_dir: Path, run_id: str, event_type: str, details: dict[str, Any]) -> Path:
+    """Append a structured JSONL event with secrets and forbidden keys stripped."""
+    log_path = agent_dir / "runs" / run_id / "events.jsonl"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "event": event_type,
+        "details": _scrub_value(details),
+    }
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+    return log_path
+
+
+def regenerate_views(agent_dir: Path) -> None:
+    """Regenerate decisions.md and acceptance.md from JSON sources of truth."""
+    decisions_data = read_json(agent_dir / "decisions.json", {"decisions": []})
+    lines = ["# Decision Log", "", "> Generated from `decisions.json`. Do not edit by hand.", "", "| ID | Topic | Status | Choice | Reason |", "| :--- | :--- | :--- | :--- | :--- |"]
+    for d in decisions_data.get("decisions", []):
+        lines.append(
+            f"| {d.get('id', '')} | {d.get('topic', '')} | {d.get('status', '')} | {d.get('choice', '')} | {d.get('reason', '')} |"
+        )
+    dec_md = agent_dir / "kickoff" / "decisions.md"
+    dec_md.parent.mkdir(parents=True, exist_ok=True)
+    dec_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    features_data = read_json(agent_dir / "features.json", {"features": []})
+    flines = ["# Acceptance Criteria", "", "> Generated from `features.json`. Only the verifier may mark criteria as `pass`.", ""]
+    for f in features_data.get("features", []):
+        mark = "x" if f.get("status") == "pass" else " "
+        flines.append(f"- [{mark}] **{f.get('id', '')}**: {f.get('title', '')} — {f.get('criteria', '')}")
+    acc_md = agent_dir / "plan" / "acceptance.md"
+    acc_md.parent.mkdir(parents=True, exist_ok=True)
+    acc_md.write_text("\n".join(flines) + "\n", encoding="utf-8")

@@ -1,0 +1,134 @@
+"""Cross-platform installer, uninstaller, runtime checks, and size reporting."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from pilot.adapters import get_adapter
+from pilot.storage import read_json, write_json_atomic
+
+SUPPORTED_APPS = ("claude", "codex", "agy")
+
+
+def detect_python_command() -> str | None:
+    """Find a Python 3.11+ executable command for hooks on macOS, Linux, or Windows."""
+    candidates = (["python3"], ["python"], ["py", "-3"])
+    for cmd in candidates:
+        exe = shutil.which(cmd[0])
+        if not exe:
+            continue
+        proc = subprocess.run(
+            [*cmd, "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            continue
+        try:
+            major, minor = (int(x) for x in proc.stdout.strip().split(".")[:2])
+        except ValueError:
+            continue
+        if (major, minor) >= (3, 11):
+            return " ".join(cmd)
+    if sys.version_info >= (3, 11):
+        return sys.executable
+    return None
+
+
+def detect_node() -> bool:
+    """Return True if Node.js is available on PATH."""
+    return shutil.which("node") is not None
+
+
+def detect_apps(home_dir: Path | None = None, project_root: Path | None = None) -> list[str]:
+    """Return list of detected supported host apps."""
+    home = Path.home() if home_dir is None else home_dir
+    proj = Path.cwd() if project_root is None else project_root
+    return [app for app in SUPPORTED_APPS if get_adapter(app).detect(home, proj)]
+
+
+def install_apps(
+    project_root: Path,
+    apps: list[str],
+    manifest_dir: Path | None = None,
+    python_cmd: str | None = None,
+) -> dict[str, Any]:
+    """Copy native config files for selected apps, backing up any overwritten files."""
+    py_cmd = python_cmd or detect_python_command()
+    if not py_cmd:
+        raise RuntimeError("Python 3.11+ is required but was not found.")
+
+    mdir = (project_root / ".agent") if manifest_dir is None else manifest_dir
+    manifest_path = mdir / "install-manifest.json"
+    backup_root = mdir / "install-backups"
+    backup_root.mkdir(parents=True, exist_ok=True)
+
+    manifest = read_json(manifest_path, {"files": [], "python_cmd": py_cmd})
+    recorded: dict[str, dict[str, Any]] = {e["path"]: e for e in manifest.get("files", [])}
+    size_report: dict[str, int] = {}
+
+    for app in apps:
+        adapter = get_adapter(app)
+        files = adapter.build_config_files(py_cmd, project_root)
+        app_bytes = 0
+        for target_path, content in files.items():
+            target_str = str(target_path)
+            if target_str not in recorded:
+                if target_path.exists():
+                    rel_safe = target_path.name + f".{abs(hash(target_str))}.bak"
+                    bak_path = backup_root / rel_safe
+                    shutil.copy2(target_path, bak_path)
+                    recorded[target_str] = {"path": target_str, "existed": True, "backup": str(bak_path)}
+                else:
+                    recorded[target_str] = {"path": target_str, "existed": False, "backup": None}
+
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+            app_bytes += len(content.encode("utf-8"))
+        size_report[app] = app_bytes
+
+    manifest["python_cmd"] = py_cmd
+    manifest["apps"] = sorted(set(manifest.get("apps", [])) | set(apps))
+    manifest["files"] = list(recorded.values())
+    write_json_atomic(manifest_path, manifest)
+
+    return {
+        "apps": apps,
+        "python_cmd": py_cmd,
+        "node_available": detect_node(),
+        "always_loaded_bytes": size_report,
+        "manifest": str(manifest_path),
+    }
+
+
+def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict[str, Any]:
+    """Restore backed-up files and remove newly created files recorded in install-manifest.json."""
+    mdir = (project_root / ".agent") if manifest_dir is None else manifest_dir
+    manifest_path = mdir / "install-manifest.json"
+    manifest = read_json(manifest_path, None)
+    if not manifest:
+        return {"restored": [], "removed": []}
+
+    restored: list[str] = []
+    removed: list[str] = []
+    for entry in manifest.get("files", []):
+        target = Path(entry["path"])
+        if entry.get("existed") and entry.get("backup"):
+            bak = Path(entry["backup"])
+            if bak.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(bak, target)
+                bak.unlink(missing_ok=True)
+                restored.append(str(target))
+        else:
+            if target.exists():
+                target.unlink()
+                removed.append(str(target))
+
+    manifest_path.unlink(missing_ok=True)
+    return {"restored": restored, "removed": removed}

@@ -1,0 +1,114 @@
+# Compact roster for Pilot's 14 permanent specialists (<4 KB).
+# Full specialist definitions are lazy-loaded only when selected.
+
+[agents.architect]
+role = "System architecture and interface design"
+when = "Before major design or cross-module boundaries"
+write_paths = []
+effort = "high"
+internet = false
+skills = ["codebase-design", "brainstorming"]
+
+[agents.backend]
+role = "Server, CLI, and core logic implementation"
+when = "Implementing backend or Python/API features"
+write_paths = ["src/", "pilot/", "api/"]
+effort = "medium"
+internet = false
+skills = ["clean-architecture", "tdd-blueprint"]
+
+[agents.frontend]
+role = "UI components, styling, and client state"
+when = "Building or fixing web/mobile UI"
+write_paths = ["src/ui/", "web/", "app/"]
+effort = "medium"
+internet = false
+skills = ["frontend-design", "accessibility-a11y"]
+
+[agents.database]
+role = "Schemas, migrations, and query tuning"
+when = "Adding tables, indexes, or data migrations"
+write_paths = ["migrations/", "db/", "schema/"]
+effort = "medium"
+internet = false
+skills = ["sql-migrations"]
+
+[agents.security]
+role = "Threat modeling, auth, and secret hygiene"
+when = "Reviewing auth, inputs, or risky handoffs"
+write_paths = []
+effort = "high"
+internet = false
+skills = ["security-audit", "secrets-hygiene"]
+
+[agents.debugger]
+role = "Root-cause diagnosis from failing traces"
+when = "When tests fail or behavior breaks"
+write_paths = ["src/", "pilot/"]
+effort = "medium"
+internet = false
+skills = ["debugging"]
+
+[agents.tester]
+role = "Test-first acceptance and unit tests"
+when = "Writing tests from acceptance criteria"
+write_paths = ["tests/"]
+effort = "medium"
+internet = false
+skills = ["tdd-blueprint", "verification-before-completion"]
+
+[agents.devops]
+role = "CI/CD, containers, and install scripts"
+when = "Configuring builds, CI, or packaging"
+write_paths = [".github/", "Dockerfile", "pyproject.toml"]
+effort = "medium"
+internet = false
+skills = ["ci-cd-pipelines", "containers-deploy"]
+
+[agents.performance]
+role = "Latency, memory, and query profiling"
+when = "Investigating slow paths or size budgets"
+write_paths = []
+effort = "medium"
+internet = false
+skills = ["performance-profiling"]
+
+[agents.researcher]
+role = "Web research, domain experts, and skill discovery"
+when = "Gathering primary sources or hunting skills"
+write_paths = [".agent/notes/researcher/"]
+effort = "medium"
+internet = true
+skills = ["research"]
+
+[agents.reviewer]
+role = "Risky-handoff and docs consistency review"
+when = "Checking 4 docs or risky code handoffs"
+write_paths = []
+effort = "high"
+internet = false
+skills = ["review-diff"]
+
+[agents.docs]
+role = "Product, design, quality, and plan docs"
+when = "Drafting or updating .agent/docs/"
+write_paths = [".agent/docs/", "README.md"]
+effort = "low"
+internet = false
+skills = ["concise-docs"]
+
+[agents.refactor]
+role = "Behavior-preserving cleanup and deduplication"
+when = "Simplifying duplicated or complex code"
+write_paths = ["src/", "pilot/"]
+effort = "low"
+internet = false
+skills = ["refactoring", "clean-architecture"]
+
+[agents.ai_ml]
+role = "Prompts, evals, RAG, and model integration"
+when = "Building LLM workflows or eval harnesses"
+write_paths = ["src/", "evals/"]
+effort = "medium"
+internet = false
+skills = ["prompt-engineering", "llm-evals"]

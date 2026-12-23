@@ -1,0 +1,29 @@
+{
+  "base_topics": [
+    {"id": "users", "order": 1, "title": "Users", "feeds": ["01-product.md"], "complete_when": "target users and access model decided"},
+    {"id": "features", "order": 2, "title": "Features", "feeds": ["01-product.md", "04-plan-and-risks.md"], "complete_when": "v1 features and out-of-scope items listed"},
+    {"id": "data", "order": 3, "title": "Data", "feeds": ["02-design.md"], "complete_when": "data storage, locking, and consistency decided"},
+    {"id": "platform", "order": 4, "title": "Platform", "feeds": ["01-product.md", "02-design.md"], "complete_when": "target OSes and environments decided"},
+    {"id": "tech_stack", "order": 5, "title": "Tech stack", "feeds": ["02-design.md"], "complete_when": "languages, runtime, and dependencies decided"},
+    {"id": "login_and_accounts", "order": 6, "title": "Login and accounts", "feeds": ["01-product.md", "03-quality-and-ops.md"], "complete_when": "auth or N/A confirmed"},
+    {"id": "screens_and_ui", "order": 7, "title": "Screens and UI", "feeds": ["01-product.md", "02-design.md"], "complete_when": "UI/CLI interaction flow decided"},
+    {"id": "edge_cases", "order": 8, "title": "Edge cases", "feeds": ["02-design.md", "03-quality-and-ops.md"], "complete_when": "failure and crash handling decided"},
+    {"id": "deployment", "order": 9, "title": "Deployment", "feeds": ["03-quality-and-ops.md"], "complete_when": "install/deploy and update model decided"},
+    {"id": "security_and_privacy", "order": 10, "title": "Security and privacy", "feeds": ["03-quality-and-ops.md"], "complete_when": "secret rules, deny-lists, and interrupt policy decided"},
+    {"id": "performance_and_scale", "order": 11, "title": "Performance and scale", "feeds": ["02-design.md", "03-quality-and-ops.md"], "complete_when": "latency and size budgets decided"},
+    {"id": "integrations", "order": 12, "title": "Integrations and third-party services", "feeds": ["01-product.md", "02-design.md"], "complete_when": "external tools, APIs, and Synapse choice decided"},
+    {"id": "budget_timeline_legal", "order": 13, "title": "Budget, timeline, and legal", "feeds": ["04-plan-and-risks.md"], "complete_when": "budget, license, and milestones decided"}
+  ],
+  "extra_topics_catalog": [
+    {"id": "scale_and_load", "title": "Scale and load"},
+    {"id": "storage_and_consistency", "title": "Storage and consistency"},
+    {"id": "caching_and_speed", "title": "Caching and speed"},
+    {"id": "queues_and_background_jobs", "title": "Queues and background jobs"},
+    {"id": "api_integration_contracts", "title": "API and integration contracts"},
+    {"id": "failure_and_recovery", "title": "Failure and recovery"},
+    {"id": "logs_metrics_alerts", "title": "Logs, metrics, and alerts"},
+    {"id": "threat_model", "title": "Threat model"},
+    {"id": "hosting_layout", "title": "Hosting layout"},
+    {"id": "cost_and_capacity", "title": "Cost and capacity"}
+  ]
+}
