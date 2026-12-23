@@ -10,6 +10,7 @@ from typing import Any
 
 from pilot.adapters import get_adapter
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
+from pilot.commands import dispatch_slash_command
 from pilot.git_ops import create_rollback_point, rollback_run
 from pilot.installer import (
     detect_apps,
@@ -19,6 +20,7 @@ from pilot.installer import (
     uninstall_apps,
 )
 from pilot.security import evaluate_hook_policy
+from pilot.session import session_end, session_start
 from pilot.state_machine import (
     generate_rules_report,
     record_user_approval,
@@ -127,7 +129,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p_inst = sub.add_parser("install")
     p_inst.add_argument("--app", action="append", dest="apps")
+    p_inst.add_argument("--no-global", action="store_true")
     p_inst.add_argument("--json", action="store_true")
+
+    p_cmd = sub.add_parser("cmd")
+    p_cmd.add_argument("name")
+    p_cmd.add_argument("--json", action="store_true")
 
     p_uninst = sub.add_parser("uninstall")
     p_uninst.add_argument("--json", action="store_true")
@@ -211,8 +218,14 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "install":
             apps = args.apps or detect_apps(project_root=root)
-            _emit("install", True, install_apps(root, apps))
+            gdir = None if args.no_global else (Path.home() / ".agent")
+            _emit("install", True, install_apps(root, apps, global_dir=gdir))
             return 0
+
+        if args.command == "cmd":
+            res = dispatch_slash_command(root, args.name)
+            _emit("cmd", bool(res.get("ok")), res.get("data"), res.get("error"))
+            return 0 if res.get("ok") else 1
 
         if args.command == "uninstall":
             _emit("uninstall", True, uninstall_apps(root))

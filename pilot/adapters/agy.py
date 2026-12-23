@@ -60,6 +60,13 @@ class AgyAdapter(AppAdapter):
                 ],
             },
         }
-        return {
+        from pilot.commands import SLASH_COMMANDS, render_slash_command_markdown
+
+        files: dict[Path, str] = {
             project_root / ".agents" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
         }
+        for cmd in SLASH_COMMANDS:
+            files[project_root / ".agents" / "workflows" / f"{cmd}.md"] = (
+                render_slash_command_markdown(cmd)
+            )
+        return files

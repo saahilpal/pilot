@@ -9,9 +9,69 @@ from pathlib import Path
 from typing import Any
 
 from pilot.adapters import get_adapter
+from pilot.agents import load_roster
 from pilot.storage import read_json, write_json_atomic
 
 SUPPORTED_APPS = ("claude", "codex", "agy")
+_INDEX_SRC = Path(__file__).resolve().parent / "data" / "index.toml"
+
+
+def _render_agent_markdown(name: str, spec: dict[str, Any]) -> str:
+    """Render concise specialist AGENT.md content from roster metadata."""
+    write_paths = ", ".join(spec.get("write_paths", [])) or "(read-only)"
+    skills = ", ".join(spec.get("skills", [])) or "(none)"
+    return (
+        f"# Specialist: {name}\n\n"
+        f"- **Role**: {spec.get('role', '')}\n"
+        f"- **When**: {spec.get('when', '')}\n"
+        f"- **Effort**: {spec.get('effort', 'medium')}\n"
+        f"- **Internet**: {bool(spec.get('internet', False))}\n"
+        f"- **Write paths**: {write_paths}\n"
+        f"- **Skills**: {skills}\n"
+    )
+
+
+def init_global_layout(global_dir: Path | None = None) -> Path:
+    """Initialize ~/.agent/ (or global_dir) with index, 14 specialists, policy, and dirs."""
+    target = (Path.home() / ".agent") if global_dir is None else global_dir
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(_INDEX_SRC, target / "index.toml")
+
+    for subdir in (
+        "skills",
+        "history",
+        "experts",
+        "principles",
+        "memory/global",
+        "policy",
+        "logs",
+        *(f"adapters/{app}" for app in SUPPORTED_APPS),
+    ):
+        (target / subdir).mkdir(parents=True, exist_ok=True)
+
+    lock_path = target / "skills.lock"
+    if not lock_path.exists():
+        write_json_atomic(lock_path, {"skills": {}})
+
+    policy_path = target / "policy" / "policy.json"
+    if not policy_path.exists():
+        write_json_atomic(
+            policy_path,
+            {
+                "fail_closed": True,
+                "deny_secret_paths": True,
+                "allow_internet_agents": ["researcher"],
+            },
+        )
+
+    for name, spec in load_roster(_INDEX_SRC).items():
+        agent_dir = target / "agents" / name
+        (agent_dir / "memory").mkdir(parents=True, exist_ok=True)
+        (agent_dir / "AGENT.md").write_text(
+            _render_agent_markdown(name, spec), encoding="utf-8"
+        )
+
+    return target
 
 
 def detect_python_command() -> str | None:
@@ -57,11 +117,15 @@ def install_apps(
     apps: list[str],
     manifest_dir: Path | None = None,
     python_cmd: str | None = None,
+    global_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Copy native config files for selected apps, backing up any overwritten files."""
     py_cmd = python_cmd or detect_python_command()
     if not py_cmd:
         raise RuntimeError("Python 3.11+ is required but was not found.")
+
+    if global_dir is not None:
+        init_global_layout(global_dir)
 
     mdir = (project_root / ".agent") if manifest_dir is None else manifest_dir
     manifest_path = mdir / "install-manifest.json"
@@ -97,13 +161,16 @@ def install_apps(
     manifest["files"] = list(recorded.values())
     write_json_atomic(manifest_path, manifest)
 
-    return {
+    result: dict[str, Any] = {
         "apps": apps,
         "python_cmd": py_cmd,
         "node_available": detect_node(),
         "always_loaded_bytes": size_report,
         "manifest": str(manifest_path),
     }
+    if global_dir is not None:
+        result["global_dir"] = str(global_dir)
+    return result
 
 
 def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict[str, Any]:

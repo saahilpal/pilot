@@ -61,8 +61,15 @@ class ClaudeAdapter(AppAdapter):
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Never run `pilot approve`. Only the user approves.\n"
         )
-        return {
+        from pilot.commands import SLASH_COMMANDS, render_slash_command_markdown
+
+        files: dict[Path, str] = {
             project_root / ".claude" / "settings.json": json.dumps(settings, indent=2)
             + "\n",
             project_root / "CLAUDE.md": instructions,
         }
+        for cmd in SLASH_COMMANDS:
+            files[project_root / ".claude" / "commands" / f"{cmd}.md"] = (
+                render_slash_command_markdown(cmd)
+            )
+        return files

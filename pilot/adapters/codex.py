@@ -57,7 +57,24 @@ class CodexAdapter(AppAdapter):
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Only one agent writes source code at a time. Never edit `.agent/approvals.json`.\n"
         )
-        return {
+        from pilot.agents import load_roster
+
+        files: dict[Path, str] = {
             project_root / ".codex" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
             project_root / "AGENTS.md": agents_md,
         }
+        for name, spec in load_roster().items():
+            write_paths = ", ".join(json.dumps(p) for p in spec.get("write_paths", []))
+            skills = ", ".join(json.dumps(s) for s in spec.get("skills", []))
+            internet = "true" if spec.get("internet", False) else "false"
+            toml_text = (
+                f"name = {json.dumps(name)}\n"
+                f"role = {json.dumps(spec.get('role', ''))}\n"
+                f"when = {json.dumps(spec.get('when', ''))}\n"
+                f"effort = {json.dumps(spec.get('effort', 'medium'))}\n"
+                f"internet = {internet}\n"
+                f"write_paths = [{write_paths}]\n"
+                f"skills = [{skills}]\n"
+            )
+            files[project_root / ".codex" / "agents" / f"{name}.toml"] = toml_text
+        return files
