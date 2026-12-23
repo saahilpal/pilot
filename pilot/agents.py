@@ -10,6 +10,7 @@ from pilot.storage import project_lock, read_json, write_json_atomic
 
 _INDEX_PATH = Path(__file__).resolve().parent / "data" / "index.toml"
 DEFAULT_STEP_LIMIT = 20
+STUCK_OPTIONS = ["Try again", "Skip this", "Change the plan", "Explain"]
 
 
 def load_roster(index_path: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -55,6 +56,99 @@ def build_handoff_brief(
         "skills": spec["skills"],
         "read_files": files,
     }
+
+
+def render_agent_md(name: str) -> str:
+    """Render Markdown instructions for a specialist in the roster."""
+    spec = get_specialist(name)
+    write_paths = ", ".join(spec.get("write_paths", [])) or "(read-only)"
+    skills = ", ".join(spec.get("skills", [])) or "(none)"
+    return (
+        f"# Specialist: {name}\n\n"
+        f"- **Role**: {spec.get('role', '')}\n"
+        f"- **When to use**: {spec.get('when', '')}\n"
+        f"- **Effort**: {spec.get('effort', 'medium')}\n"
+        f"- **Step limit**: {spec.get('step_limit', DEFAULT_STEP_LIMIT)}\n"
+        f"- **Allowed skills**: {skills}\n"
+        f"- **Write paths**: {write_paths}\n"
+        f"- **Internet access**: {bool(spec.get('internet', False))}\n"
+        f"- **Private memory path**: `~/.agent/agents/{name}/memory/`\n"
+    )
+
+
+def validate_skill_for_agent(agent_name: str, skill_name: str) -> bool:
+    """Return True if skill_name is in the specialist's skills allowlist."""
+    spec = get_specialist(agent_name)
+    return skill_name in spec.get("skills", [])
+
+
+def _extract_target_path(action: str, target_path: str | None) -> str | None:
+    """Resolve target path from explicit argument or write:/edit: action string."""
+    if target_path is not None:
+        return target_path
+    if action.startswith(("write:", "edit:")):
+        return action.split(":", 1)[1]
+    return None
+
+
+def _normalize_rel_path(path_str: str) -> str:
+    """Normalize path separators and strip leading './' for prefix matching."""
+    norm = path_str.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _path_allowed(path_str: str, write_paths: list[str]) -> bool:
+    """Return True if path_str matches any allowed write_paths prefix."""
+    if not write_paths:
+        return False
+    norm_target = _normalize_rel_path(path_str)
+    for prefix in write_paths:
+        norm_prefix = _normalize_rel_path(prefix)
+        if not norm_prefix:
+            continue
+        if norm_target == norm_prefix:
+            return True
+        dir_prefix = norm_prefix if norm_prefix.endswith("/") else f"{norm_prefix}/"
+        if norm_target.startswith(dir_prefix):
+            return True
+    return False
+
+
+def _stuck_result(reason: str) -> dict[str, Any]:
+    """Build a standardized stuck-card response."""
+    return {"stuck": True, "options": list(STUCK_OPTIONS), "reason": reason}
+
+
+def check_agent_guard(
+    agent_name: str,
+    *,
+    step_count: int,
+    action: str,
+    recent_actions: list[str],
+    target_path: str | None = None,
+) -> dict[str, Any]:
+    """Check step limit, 3x repeated-action loop, and write_paths drift."""
+    spec = get_specialist(agent_name)
+    if step_count >= DEFAULT_STEP_LIMIT:
+        return _stuck_result(
+            f"Step limit reached ({step_count} >= {DEFAULT_STEP_LIMIT})"
+        )
+    if (
+        len(recent_actions) >= 2
+        and recent_actions[-1] == action
+        and recent_actions[-2] == action
+    ):
+        return _stuck_result(f"Repeated action loop detected: {action}")
+    effective_path = _extract_target_path(action, target_path)
+    if effective_path is not None and not _path_allowed(
+        effective_path, spec.get("write_paths", [])
+    ):
+        return _stuck_result(
+            f"Target path '{effective_path}' is outside allowed write_paths for {agent_name}"
+        )
+    return {"stuck": False, "options": [], "reason": ""}
 
 
 def record_review_outcome(agent_dir: Path, caught_real_issue: bool) -> dict[str, Any]:

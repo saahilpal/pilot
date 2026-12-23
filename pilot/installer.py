@@ -9,26 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from pilot.adapters import get_adapter
-from pilot.agents import load_roster
+from pilot.agents import load_roster, render_agent_md
 from pilot.storage import read_json, write_json_atomic
 
 SUPPORTED_APPS = ("claude", "codex", "agy")
 _INDEX_SRC = Path(__file__).resolve().parent / "data" / "index.toml"
-
-
-def _render_agent_markdown(name: str, spec: dict[str, Any]) -> str:
-    """Render concise specialist AGENT.md content from roster metadata."""
-    write_paths = ", ".join(spec.get("write_paths", [])) or "(read-only)"
-    skills = ", ".join(spec.get("skills", [])) or "(none)"
-    return (
-        f"# Specialist: {name}\n\n"
-        f"- **Role**: {spec.get('role', '')}\n"
-        f"- **When**: {spec.get('when', '')}\n"
-        f"- **Effort**: {spec.get('effort', 'medium')}\n"
-        f"- **Internet**: {bool(spec.get('internet', False))}\n"
-        f"- **Write paths**: {write_paths}\n"
-        f"- **Skills**: {skills}\n"
-    )
 
 
 def init_global_layout(global_dir: Path | None = None) -> Path:
@@ -64,11 +49,11 @@ def init_global_layout(global_dir: Path | None = None) -> Path:
             },
         )
 
-    for name, spec in load_roster(_INDEX_SRC).items():
+    for name in load_roster(_INDEX_SRC):
         agent_dir = target / "agents" / name
         (agent_dir / "memory").mkdir(parents=True, exist_ok=True)
         (agent_dir / "AGENT.md").write_text(
-            _render_agent_markdown(name, spec), encoding="utf-8"
+            render_agent_md(name), encoding="utf-8"
         )
 
     return target
