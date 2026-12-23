@@ -10,6 +10,7 @@ from pilot.agents import load_roster
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
 from pilot.installer import detect_apps
 from pilot.kickoff import load_topics
+from pilot.memory import read_memory_summary
 from pilot.skills import PERMISSIVE_LICENSES
 from pilot.storage import read_json
 
@@ -138,12 +139,12 @@ def _cmd_team(root: Path) -> dict[str, Any]:
 
 def _cmd_memory(root: Path) -> dict[str, Any]:
     agent_dir = root / ".agent"
-    lessons = read_json(agent_dir / "memory" / "lessons.json", {"lessons": []})
+    summary = read_memory_summary(root=root, global_dir=Path.home() / ".agent")
     progress_path = agent_dir / "progress.md"
     progress = (
         progress_path.read_text(encoding="utf-8") if progress_path.exists() else ""
     )
-    return {"lessons": lessons.get("lessons", []), "progress": progress}
+    return {**summary, "progress": progress}
 
 
 def _cmd_decisions(root: Path) -> dict[str, Any]:
