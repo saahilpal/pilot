@@ -11,6 +11,7 @@ from typing import Any
 from pilot.adapters import get_adapter
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
 from pilot.commands import dispatch_slash_command
+from pilot.docs_engine import check_doc_drift, generate_handover
 from pilot.git_ops import create_rollback_point, rollback_run
 from pilot.installer import (
     detect_apps,
@@ -169,6 +170,13 @@ def main(argv: list[str] | None = None) -> int:
     p_sess_end.add_argument("--summary", required=True)
     p_sess_end.add_argument("--json", action="store_true")
 
+    p_docs = sub.add_parser("docs")
+    docs_sub = p_docs.add_subparsers(dest="docs_command", required=True)
+    p_docs_handover = docs_sub.add_parser("handover")
+    p_docs_handover.add_argument("--json", action="store_true")
+    p_docs_drift = docs_sub.add_parser("check-drift")
+    p_docs_drift.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     agent_dir = root / ".agent"
@@ -265,6 +273,24 @@ def main(argv: list[str] | None = None) -> int:
             if args.session_command == "end":
                 path = session_end(root, args.summary)
                 _emit("session", True, {"progress_path": str(path), "summary": args.summary})
+                return 0
+
+        if args.command == "docs":
+            if args.docs_command == "handover":
+                path = generate_handover(agent_dir)
+                _emit("docs", True, {"action": "handover", "path": str(path)})
+                return 0
+            if args.docs_command == "check-drift":
+                warnings = check_doc_drift(root)
+                _emit(
+                    "docs",
+                    True,
+                    {
+                        "action": "check-drift",
+                        "warnings": warnings,
+                        "has_drift": bool(warnings),
+                    },
+                )
                 return 0
 
     except Exception as exc:
