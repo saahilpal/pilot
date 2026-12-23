@@ -1,0 +1,34 @@
+{
+  "claude": {
+    "pre_tool_use_file_edits": true,
+    "agent_identity_in_hooks": true,
+    "agent_identity_field": "subagent_type",
+    "option_card_tool": "AskUserQuestion",
+    "hooks_format": ".claude/settings.json",
+    "synapse_mcp": ".mcp.json / claude mcp",
+    "low_confidence": []
+  },
+  "codex": {
+    "pre_tool_use_file_edits": true,
+    "pre_tool_use_matcher": "Write|Edit|ApplyPatch (requires /hooks trust)",
+    "agent_identity_in_hooks": "unverified",
+    "option_card_tool": null,
+    "option_card_fallback": "AGENTS.md / CLI fallback",
+    "hooks_format": ".codex/hooks.json",
+    "synapse_mcp": "~/.codex/config.toml",
+    "low_confidence": [
+      "Codex stdin subagent identity field not confirmed in official schema; fallback to commit-time check"
+    ]
+  },
+  "agy": {
+    "pre_tool_use_file_edits": true,
+    "pre_tool_use_mode": ".agents/hooks.json, fail-closed",
+    "agent_identity_in_hooks": "unverified",
+    "option_card_tool": "ask_question",
+    "hooks_format": ".agents/hooks.json",
+    "synapse_mcp": "~/.gemini/antigravity/mcp_config.json",
+    "low_confidence": [
+      "agy hook payload agent identity field varies by host build"
+    ]
+  }
+}
