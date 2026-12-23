@@ -43,11 +43,16 @@ python3 -m unittest discover -s tests -v
 
 ## Core CLI Commands
 - `pilot status --json` — Show current phase, checkpoint, detected apps, Python, and Node.js status
+- `pilot cycle new <version> --json` — Reopen `Discover` from `Ship` for a new cycle
 - `pilot phase <Phase> --json` — Advance phase if all gate checks pass
 - `pilot approve <doc> --json` — Record user approval bound to a doc's SHA-256 hash (blocked for agents)
 - `pilot verify --json` — Run configured tests and update `features.json`
+- `pilot writer acquire|release|status <agent> --json` — Manage the single-writer lock
+- `pilot session start|end --json` — Run session-start smoke checks and append progress entries
 - `pilot checkpoint --run-id <id> --step <s> --next <n> --json` — Save a resume checkpoint
 - `pilot rollback --run-id <id> [--create] --json` — Create or restore a pre-run snapshot
+- `pilot docs handover|check-drift --json` — Generate `handover.md` or check doc drift
+- `pilot cmd <name> --json` — Run any of the 12 slash commands (`newproject`, `status`, `resume`, `checkpoint`, `rollback`, `hunt-skills`, `skills`, `team`, `memory`, `decisions`, `refresh-expert`, `docs`)
 - `pilot rules-report --json` — Print a free rules-compliance report
 - `pilot install --json` / `pilot uninstall --json` — Install or cleanly restore host-app configs
 

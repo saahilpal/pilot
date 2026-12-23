@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -184,3 +185,33 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
 
     manifest_path.unlink(missing_ok=True)
     return {"restored": restored, "removed": removed}
+
+
+_WINDOWS_INCOMPATIBLE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"(?:^|\s)bash\s"),
+        "Uses Unix 'bash ' command which may not be available on native Windows.",
+    ),
+    (
+        re.compile(r"(?:^|\s)sh\s"),
+        "Uses Unix 'sh ' command which may not be available on native Windows.",
+    ),
+    (
+        re.compile(r"/tmp/"),
+        "References '/tmp/' path which does not exist on native Windows.",
+    ),
+    (
+        re.compile(r"#!/bin/bash"),
+        "Uses '#!/bin/bash' shebang which is not portable to native Windows.",
+    ),
+)
+
+
+def check_windows_hook_compatibility(command: str) -> tuple[bool, list[str]]:
+    """Check a hook command for shell-only constructs incompatible with Windows."""
+    warnings = [
+        message
+        for pattern, message in _WINDOWS_INCOMPATIBLE_PATTERNS
+        if pattern.search(command)
+    ]
+    return len(warnings) == 0, warnings
