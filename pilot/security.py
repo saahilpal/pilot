@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import py_compile
 import re
 from pathlib import Path
 from typing import Any
 
-from pilot.agents import _path_allowed, load_roster
+from pilot.agents import _normalize_rel_path, _path_allowed, load_roster
 from pilot.storage import read_json
 
 _SECRET_ENV_RE = re.compile(
@@ -43,11 +44,12 @@ _SECRET_PATH_PARTS = (
     ".ssh/",
 )
 _DANGEROUS_CMD_PATTERNS = (
-    re.compile(r"\bgit\s+push\b.*--force\b"),
+    re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),
     re.compile(r"\bgit\s+push\b.*\s-f\b"),
+    re.compile(r"\bgit\s+push\b.*\s\+\S+"),
     re.compile(r"--no-verify\b"),
-    re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+/(\s|$)"),
-    re.compile(r"\bcurl\b.*\|\s*(sh|bash)\b"),
+    re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+(/|\.)(\s|$)"),
+    re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash)\b"),
 )
 _LOCKED_PATH_PARTS = ("/.agent/policy/", "\\.agent\\policy\\", "policy.toml")
 _PROTECTED_STATE_FILES = frozenset(
@@ -111,8 +113,15 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     if command:
         if is_dangerous_command(command):
             return False, "Blocked dangerous command by policy deny-list."
-        if "pilot" in command and "approve" in command and agent_name != "user":
-            return False, "Agents cannot run pilot approve; only the user can approve."
+        if agent_name != "user" and (
+            ("pilot" in command and "approve" in command)
+            or ("pilot" in command and "--signoff" in command)
+            or "record_user_approval" in command
+        ):
+            return (
+                False,
+                "Agents cannot run pilot approve, --signoff, or record_user_approval; only the user can approve.",
+            )
 
     for p in target_paths:
         if is_secret_path(p):
@@ -123,21 +132,34 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             return False, f"Policy/prompt files are locked: {p}"
 
     if not is_write:
+        if agent_name not in ("mike", "user"):
+            for p in target_paths:
+                norm = p.replace("\\", "/")
+                if "/.agent/vault/" in f"/{norm}" or norm.startswith(".agent/vault/"):
+                    return False, f"Only 'mike' may read vault path: {p}"
         return True, "ok"
+
+    if not target_paths:
+        return False, "Write tool event has empty target_paths (fail-closed)."
 
     if agent_name != "user":
         for p in target_paths:
             norm = p.replace("\\", "/")
             if any(norm == s or norm.endswith(f"/{s}") for s in _PROTECTED_STATE_FILES):
                 return False, f"Agents cannot directly write protected state file: {p}"
+            if agent_name != "mike" and (
+                "/.agent/vault/" in f"/{norm}" or norm.startswith(".agent/vault/")
+            ):
+                return False, f"Only 'mike' may access vault path: {p}"
 
     roster = load_roster()
     if agent_name in roster:
         write_paths = list(roster[agent_name].get("write_paths", []))
         if not write_paths:
             return False, f"Agent '{agent_name}' is read-only on project files."
-        if target_paths and not all(
-            _path_allowed(p, write_paths) for p in target_paths
+        if not all(
+            _path_allowed(p, write_paths, project_root=project_root)
+            for p in target_paths
         ):
             return False, f"Agent '{agent_name}' cannot write outside {write_paths}."
 
@@ -166,11 +188,71 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             return False, f"Blocked modification to protected test: {p}"
 
     # Single-writer check
-    owner = state.get("single_writer_owner")
-    if owner and agent_name and agent_name != owner and _is_source_write(target_paths):
+    if (
+        phase == "Build"
+        and _is_source_write(target_paths)
+        and "single_writer_owner" in state
+    ):
+        owner = state.get("single_writer_owner")
+        if not owner:
+            return (
+                False,
+                "Single-writer lock required in Build; run 'pilot writer acquire <agent>' first.",
+            )
+        if agent_name and agent_name != owner:
+            return (
+                False,
+                f"Single-writer lock held by '{owner}'; '{agent_name}' cannot write source.",
+            )
+
+    # Blast-radius check when active handoff scopes target files
+    blast_files = state.get("blast_radius_files")
+    if (
+        isinstance(blast_files, list)
+        and blast_files
+        and phase == "Build"
+        and _is_source_write(target_paths)
+        and not all(
+            _path_allowed(p, [str(x) for x in blast_files], project_root=project_root)
+            for p in target_paths
+        )
+    ):
         return (
             False,
-            f"Single-writer lock held by '{owner}'; '{agent_name}' cannot write source.",
+            f"Blast-radius guard: write outside scoped handoff files {blast_files}.",
         )
 
     return True, "ok"
+
+
+_HOOK_CONFIG_PATHS = (
+    ".claude/settings.json",
+    ".codex/config.toml",
+    ".codex/hooks.json",
+    ".agents/hooks.json",
+)
+
+
+def run_post_tool_sensors(project_root: Path, event: dict[str, Any]) -> list[str]:
+    """Run fast deterministic PostToolUse sensors (Python syntax + hook integrity)."""
+    if not bool(event.get("is_write", False)):
+        return []
+    warnings: list[str] = []
+    agent_name = str(event.get("agent_name") or "").lower()
+    root_resolved = project_root.resolve()
+    for p in event.get("target_paths") or []:
+        norm = str(p).replace("\\", "/")
+        if agent_name != "user" and any(
+            norm == h or norm.endswith(f"/{h}") for h in _HOOK_CONFIG_PATHS
+        ):
+            warnings.append(f"Protected hook config modified by '{agent_name}': {p}")
+        rel_inside = _normalize_rel_path(str(p), project_root=project_root)
+        if rel_inside is None:
+            continue
+        candidate = root_resolved / rel_inside
+        if candidate.suffix == ".py" and candidate.is_file():
+            try:
+                py_compile.compile(str(candidate), doraise=True)
+            except py_compile.PyCompileError as exc:
+                warnings.append(f"Python syntax error in {p}: {exc.msg}")
+    return warnings

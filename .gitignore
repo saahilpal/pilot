@@ -21,3 +21,7 @@ venv/
 Thumbs.db
 *.swp
 *.swo
+.synap/
+.synapse/
+.synapse/*-wal
+.synapse/*-shm

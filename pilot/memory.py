@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from pathlib import Path
 from typing import Any
 
-from pilot.storage import read_json, write_json_atomic
+from pilot.storage import project_lock, read_json, write_json_atomic
 
 _MAX_RETRO_ITEMS = 5
 
@@ -126,3 +128,73 @@ def save_lessons(
         )
     write_json_atomic(lessons_path, existing)
     return lessons_path
+
+
+def _episode_tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9_.-]+", text.lower()))
+
+
+def record_episode(
+    agent_dir: Path,
+    *,
+    task: str,
+    error_signature: str,
+    root_cause: str,
+    fix_summary: str,
+    verified: bool = False,
+    files: list[str] | None = None,
+) -> dict[str, Any]:
+    """Append a structured failure/fix episode to .agent/memory/episodes.jsonl."""
+    ep = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "task": task,
+        "error_signature": error_signature,
+        "root_cause": root_cause,
+        "fix_summary": fix_summary,
+        "verified": bool(verified),
+        "files": list(files or []),
+    }
+    ep_path = agent_dir / "memory" / "episodes.jsonl"
+    ep_path.parent.mkdir(parents=True, exist_ok=True)
+    with project_lock(agent_dir), ep_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(ep) + "\n")
+    return ep
+
+
+def replay_relevant_episodes(
+    agent_dir: Path,
+    task_text: str,
+    *,
+    files: list[str] | None = None,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Return top matching past episodes, prioritizing verified fixes."""
+    ep_path = agent_dir / "memory" / "episodes.jsonl"
+    if not ep_path.is_file():
+        return []
+    query_tokens = _episode_tokens(" ".join([task_text, *(files or [])]))
+    if not query_tokens:
+        return []
+
+    scored: list[tuple[int, int, int, dict[str, Any]]] = []
+    for idx, line in enumerate(ep_path.read_text(encoding="utf-8").splitlines()):
+        if not line.strip():
+            continue
+        try:
+            ep = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        hay = " ".join(
+            [
+                str(ep.get("task", "")),
+                str(ep.get("error_signature", "")),
+                str(ep.get("root_cause", "")),
+                *(str(f) for f in ep.get("files", [])),
+            ]
+        )
+        overlap = len(query_tokens & _episode_tokens(hay))
+        if overlap > 0:
+            scored.append((1 if ep.get("verified") else 0, overlap, idx, ep))
+
+    scored.sort(key=lambda row: (row[0], row[1], row[2]), reverse=True)
+    return [row[3] for row in scored[:limit]]

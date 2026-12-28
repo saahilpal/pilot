@@ -64,6 +64,10 @@ class AgyAdapter(AppAdapter):
 
         files: dict[Path, str] = {
             project_root / ".agents" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
+            project_root / ".agents" / "skills" / "pilot" / "SKILL.md": (
+                "---\nname: pilot\ndescription: Pilot orchestration and chat commands.\n---\n\n"
+                "# Pilot\n\nUse `/pilot help|setup|status|plan|approve|build|fix|qa|red|docs|research|skills|expert|mcp|writer|retro|stop`.\n"
+            ),
         }
         for cmd in SLASH_COMMANDS:
             files[project_root / ".agents" / "workflows" / f"{cmd}.md"] = (

@@ -112,3 +112,95 @@ write_paths = ["src/", "evals/"]
 effort = "medium"
 internet = false
 skills = ["prompt-engineering", "llm-evals"]
+
+# 15-role Pilot Company (Section 3)
+[company.maya]
+role = "Product Manager"
+job = "needs, priorities, what 'done' means"
+human_facing = true
+specialist = "docs"
+
+[company.sam]
+role = "Engineering Manager"
+job = "assigns tasks, handoffs, votes, meeting.md"
+human_facing = true
+specialist = "architect"
+
+[company.sara]
+role = "Setup Agent"
+job = "onboarding, local setup, MCP"
+human_facing = false
+specialist = "devops"
+
+[company.ravi]
+role = "Researcher"
+job = "papers, blogs, posts, competitors"
+human_facing = false
+specialist = "researcher"
+
+[company.dana]
+role = "Domain Expert"
+job = "deep domain knowledge, builds domain skills"
+human_facing = false
+specialist = "researcher"
+
+[company.omar]
+role = "Solutions Architect"
+job = "finds the approaches, runs the vote"
+human_facing = false
+specialist = "architect"
+
+[company.ben]
+role = "Documentation Writer"
+job = "project docs"
+human_facing = false
+specialist = "docs"
+
+[company.theo]
+role = "Senior Engineer"
+job = "leads dev, plans, reviews (ponytail)"
+human_facing = false
+specialist = "refactor"
+
+[company.nina]
+role = "Backend Engineer"
+job = "backend code and tests"
+human_facing = false
+specialist = "backend"
+
+[company.leo]
+role = "Frontend Engineer"
+job = "UI code and tests"
+human_facing = false
+specialist = "frontend"
+
+[company.isha]
+role = "UI/UX Designer"
+job = "flows, screens, accessibility"
+human_facing = false
+specialist = "frontend"
+
+[company.eva]
+role = "Edge-Case Engineer"
+job = "edge cases before code; can block"
+human_facing = false
+specialist = "tester"
+
+[company.quinn]
+role = "QA"
+job = "tests against acceptance criteria; can block"
+human_facing = false
+specialist = "tester"
+
+[company.victor]
+role = "DevOps/Release"
+job = "build, install, CI, rollback"
+human_facing = false
+specialist = "devops"
+
+[company.mike]
+role = "Red Team"
+job = "final security attack on our own code"
+human_facing = false
+specialist = "security"
+vault_access = true

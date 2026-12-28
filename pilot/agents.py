@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,13 @@ def load_roster(index_path: Path | None = None) -> dict[str, dict[str, Any]]:
     path = _INDEX_PATH if index_path is None else index_path
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     return data.get("agents", {})
+
+
+def load_company_roster(index_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load the 15-role company roster."""
+    path = _INDEX_PATH if index_path is None else index_path
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return data.get("company", {})
 
 
 def get_specialist(name: str, index_path: Path | None = None) -> dict[str, Any]:
@@ -52,8 +60,18 @@ def build_handoff_brief(
     private_memory_path = str(base_global / "agents" / specialist_name / "memory")
 
     state: dict[str, Any] = {}
+    relevant_episodes: list[dict[str, Any]] = []
     if project_root is not None:
-        state = read_json(project_root / ".agent" / "state.json", {})
+        agent_dir = project_root / ".agent"
+        state = read_json(agent_dir / "state.json", {})
+        from pilot.memory import replay_relevant_episodes
+
+        relevant_episodes = replay_relevant_episodes(
+            agent_dir,
+            task_text or objective,
+            files=shared_files,
+            limit=3,
+        )
 
     effective_skill_dirs = (
         skill_dirs
@@ -94,6 +112,7 @@ def build_handoff_brief(
         "single_writer_owner": state.get("single_writer_owner"),
         "active_run_id": state.get("active_run_id"),
         "skip_review_recommended": skip_review_recommended,
+        "relevant_episodes": relevant_episodes,
     }
 
 
@@ -130,19 +149,43 @@ def _extract_target_path(action: str, target_path: str | None) -> str | None:
     return None
 
 
-def _normalize_rel_path(path_str: str) -> str:
-    """Normalize path separators and strip leading './' for prefix matching."""
-    norm = path_str.replace("\\", "/").strip()
-    while norm.startswith("./"):
-        norm = norm[2:]
+def _normalize_rel_path(
+    path_str: str, project_root: Path | None = None
+) -> str | None:
+    """Normalize separators, collapse '..' and symlinks, and verify project containment."""
+    raw = path_str.replace("\\", "/").strip()
+    if not raw:
+        return None
+    if project_root is not None:
+        root_resolved = project_root.resolve()
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = root_resolved / raw
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return None
+        if resolved != root_resolved and root_resolved not in resolved.parents:
+            return None
+        return resolved.relative_to(root_resolved).as_posix()
+
+    if raw.startswith("/"):
+        return None
+    norm = posixpath.normpath(raw)
+    if norm == "." or norm.startswith("..") or norm.startswith("/"):
+        return None
     return norm
 
 
-def _path_allowed(path_str: str, write_paths: list[str]) -> bool:
+def _path_allowed(
+    path_str: str, write_paths: list[str], project_root: Path | None = None
+) -> bool:
     """Return True if path_str matches any allowed write_paths prefix."""
     if not write_paths:
         return False
-    norm_target = _normalize_rel_path(path_str)
+    norm_target = _normalize_rel_path(path_str, project_root=project_root)
+    if norm_target is None:
+        return False
     for prefix in write_paths:
         norm_prefix = _normalize_rel_path(prefix)
         if not norm_prefix:

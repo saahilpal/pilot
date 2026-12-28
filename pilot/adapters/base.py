@@ -67,11 +67,13 @@ def get_adapter(app_name: str) -> AppAdapter:
     from pilot.adapters.agy import AgyAdapter
     from pilot.adapters.claude import ClaudeAdapter
     from pilot.adapters.codex import CodexAdapter
+    from pilot.adapters.generic import GenericAdapter
 
     registry: dict[str, AppAdapter] = {
         "claude": ClaudeAdapter(),
         "codex": CodexAdapter(),
         "agy": AgyAdapter(),
+        "generic": GenericAdapter(),
     }
     key = app_name.lower()
     if key not in registry:

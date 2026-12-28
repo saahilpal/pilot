@@ -142,6 +142,8 @@ def transition_phase(
             raise ValueError("; ".join(reasons))
         state = read_json(agent_dir / "state.json", {})
         state["phase"] = target_phase
+        if target_phase == "Build":
+            state.setdefault("single_writer_owner", None)
         write_json_atomic(agent_dir / "state.json", state)
     return state
 

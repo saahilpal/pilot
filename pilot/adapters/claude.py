@@ -46,14 +46,27 @@ class ClaudeAdapter(AppAdapter):
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
         hook_cmd = f"{python_cmd} -m pilot.cli hook --app claude"
+        post_cmd = f"{python_cmd} -m pilot.cli hook --app claude --post"
+        prompt_cmd = f"{python_cmd} -m pilot.cli hook --app claude --user-prompt"
         settings = {
             "hooks": {
+                "UserPromptSubmit": [
+                    {
+                        "hooks": [{"type": "command", "command": prompt_cmd}],
+                    }
+                ],
                 "PreToolUse": [
                     {
                         "matcher": ".*",
                         "hooks": [{"type": "command", "command": hook_cmd}],
                     }
-                ]
+                ],
+                "PostToolUse": [
+                    {
+                        "matcher": ".*",
+                        "hooks": [{"type": "command", "command": post_cmd}],
+                    }
+                ],
             }
         }
         instructions = (

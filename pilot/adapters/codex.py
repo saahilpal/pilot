@@ -44,14 +44,19 @@ class CodexAdapter(AppAdapter):
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
         hook_cmd = f"{python_cmd} -m pilot.cli hook --app codex"
+        post_cmd = f"{python_cmd} -m pilot.cli hook --app codex --post"
         hooks = {
             "hooks": {
                 "PreToolUse": [{"command": hook_cmd}],
-                "PostToolUse": [
-                    {"command": f"{python_cmd} -m pilot.cli hook --app codex --post"}
-                ],
+                "PostToolUse": [{"command": post_cmd}],
             }
         }
+        config_toml = (
+            "# Pilot Codex CLI hook configuration\n"
+            "[hooks]\n"
+            f"PreToolUse = [{json.dumps(hook_cmd)}]\n"
+            f"PostToolUse = [{json.dumps(post_cmd)}]\n"
+        )
         agents_md = (
             "# Pilot (Codex CLI)\n\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
@@ -61,6 +66,7 @@ class CodexAdapter(AppAdapter):
 
         files: dict[Path, str] = {
             project_root / ".codex" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
+            project_root / ".codex" / "config.toml": config_toml,
             project_root / "AGENTS.md": agents_md,
         }
         for name, spec in load_roster().items():

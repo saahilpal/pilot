@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -14,17 +15,25 @@ from pilot.storage import read_json, write_json_atomic
 PERMISSIVE_LICENSES = frozenset(
     {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"}
 )
-_RISKY_PATTERNS = (
+_DOC_RISKY_PATTERNS = (
     re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
-    re.compile(r"\bcurl\b.*\|\s*(sh|bash)\b", re.IGNORECASE),
+    re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash)\b", re.IGNORECASE),
     re.compile(r"\brm\s+-rf\s+/", re.IGNORECASE),
     re.compile(r"cat\s+.*\.env\b", re.IGNORECASE),
+)
+_SCRIPT_RISKY_PATTERNS = (
+    *_DOC_RISKY_PATTERNS,
     re.compile(r"subprocess\."),
     re.compile(r"\beval\("),
     re.compile(r"\bexec\("),
     re.compile(r"urllib\.request"),
     re.compile(r"requests\.(get|post|put)"),
+    re.compile(r"Buffer\.from\([^)]+,\s*['\"]base64['\"]\)"),
+    re.compile(r"\batob\("),
+    re.compile(r"base64\s+-d"),
+    re.compile(r"String\.fromCharCode"),
 )
+_SCRIPT_EXTS = frozenset({".sh", ".py", ".js", ".ts", ".mjs", ".cjs", ".ps1"})
 
 
 def screen_skill_metadata(meta: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -42,13 +51,35 @@ def screen_skill_metadata(meta: dict[str, Any]) -> tuple[bool, list[str]]:
 def scan_skill_content(skill_dir: Path) -> list[str]:
     """Static-scan SKILL.md and any bundled scripts for risky instructions or commands."""
     findings: list[str] = []
+    if any(p.is_dir() and p.name == "node_modules" for p in skill_dir.rglob("*")):
+        findings.append("Bundled node_modules directory is rejected.")
     for path in sorted(skill_dir.rglob("*")):
+        if any(part == "node_modules" for part in path.parts):
+            continue
         if not path.is_file():
             continue
-        if path.suffix.lower() not in {".md", ".sh", ".py", ".js", ".ts", ".ps1"}:
+        if path.name == "package.json":
+            try:
+                pkg = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+                scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
+                if isinstance(scripts, dict):
+                    for hook_key in ("preinstall", "install", "postinstall", "prepare"):
+                        if hook_key in scripts:
+                            findings.append(
+                                f"package.json: contains install-time script '{hook_key}'"
+                            )
+            except json.JSONDecodeError:
+                findings.append("package.json: invalid JSON")
+            continue
+        ext = path.suffix.lower()
+        if ext == ".md":
+            patterns = _DOC_RISKY_PATTERNS
+        elif ext in _SCRIPT_EXTS:
+            patterns = _SCRIPT_RISKY_PATTERNS
+        else:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        for pat in _RISKY_PATTERNS:
+        for pat in patterns:
             if pat.search(text):
                 findings.append(f"{path.name}: matched risky pattern '{pat.pattern}'")
     return findings
@@ -304,13 +335,16 @@ def parse_skill_frontmatter(skill_md_path: Path) -> dict[str, Any]:
 
 
 def build_skill_catalog(skill_dirs: list[Path]) -> list[dict[str, Any]]:
-    """Scan skill_dirs for */SKILL.md and return Level-1 metadata entries."""
+    """Scan skill_dirs for */SKILL.md and */*/SKILL.md and return Level-1 metadata."""
     catalog: list[dict[str, Any]] = []
     seen_names: set[str] = set()
     for skill_dir in skill_dirs:
         if not skill_dir.is_dir():
             continue
-        for skill_md in sorted(skill_dir.glob("*/SKILL.md")):
+        candidates = sorted(
+            {*skill_dir.glob("*/SKILL.md"), *skill_dir.glob("*/*/SKILL.md")}
+        )
+        for skill_md in candidates:
             entry = parse_skill_frontmatter(skill_md)
             if entry["name"] in seen_names:
                 continue

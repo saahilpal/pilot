@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -60,29 +63,34 @@ def init_global_layout(global_dir: Path | None = None) -> Path:
     return target
 
 
+def _quote_cmd(parts: list[str]) -> str:
+    """Format a Python command list safely for shell execution."""
+    return " ".join(shlex.quote(p) if " " in p else p for p in parts)
+
+
+def _probe_python(cmd: list[str]) -> bool:
+    """Return True if cmd runs Python 3.11+ and can import pilot outside repo CWD."""
+    proc = subprocess.run(
+        [*cmd, "-c", "import sys, pilot; assert sys.version_info >= (3, 11)"],
+        cwd=tempfile.gettempdir(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
 def detect_python_command() -> str | None:
-    """Find a Python 3.11+ executable command for hooks on macOS, Linux, or Windows."""
-    candidates = (["python3"], ["python"], ["py", "-3"])
+    """Find a Python 3.11+ executable that can import pilot (pipx, uv, venv, spaces)."""
+    candidates = ([sys.executable], ["python3"], ["python"], ["py", "-3"])
     for cmd in candidates:
-        exe = shutil.which(cmd[0])
-        if not exe:
+        if not cmd[0]:
             continue
-        proc = subprocess.run(
-            [*cmd, "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            continue
-        try:
-            major, minor = (int(x) for x in proc.stdout.strip().split(".")[:2])
-        except ValueError:
-            continue
-        if (major, minor) >= (3, 11):
-            return " ".join(cmd)
+        if Path(cmd[0]).is_absolute() or shutil.which(cmd[0]):
+            if _probe_python(cmd):
+                return _quote_cmd(cmd)
     if sys.version_info >= (3, 11):
-        return sys.executable
+        return _quote_cmd([sys.executable])
     return None
 
 
@@ -130,7 +138,8 @@ def install_apps(
             target_str = str(target_path)
             if target_str not in recorded:
                 if target_path.exists():
-                    rel_safe = target_path.name + f".{abs(hash(target_str))}.bak"
+                    digest = hashlib.sha256(target_str.encode("utf-8")).hexdigest()[:12]
+                    rel_safe = f"{target_path.name}.{digest}.bak"
                     bak_path = backup_root / rel_safe
                     shutil.copy2(target_path, bak_path)
                     recorded[target_str] = {"path": target_str, "existed": True, "backup": str(bak_path)}
@@ -184,6 +193,23 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
                 removed.append(str(target))
 
     manifest_path.unlink(missing_ok=True)
+    for rel_dir in (
+        ".claude/commands",
+        ".claude",
+        ".codex/agents",
+        ".codex",
+        ".agents/workflows",
+        ".agents/skills/pilot",
+        ".agents/skills",
+        ".agents",
+        ".agent/install-backups",
+    ):
+        d = project_root / rel_dir
+        if d.is_dir():
+            try:
+                d.rmdir()
+            except OSError:
+                pass
     return {"restored": restored, "removed": removed}
 
 

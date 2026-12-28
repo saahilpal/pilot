@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from pilot.security import build_clean_env
-from pilot.storage import project_lock, read_json, regenerate_views, write_json_atomic
+from pilot.storage import (
+    project_lock,
+    read_json,
+    regenerate_views,
+    verify_state_integrity,
+    write_json_atomic,
+)
 
 
 def snapshot_protected_tests(repo_root: Path) -> dict[str, str]:
@@ -48,6 +54,9 @@ def run_verifier(
 ) -> dict[str, Any]:
     """Run verification commands and mark matching features pass/fail in features.json."""
     agent_dir = repo_root / ".agent"
+    integrity_ok, integrity_errors = verify_state_integrity(agent_dir)
+    if not integrity_ok:
+        raise ValueError("; ".join(integrity_errors))
     state = read_json(agent_dir / "state.json", {})
     cmds = commands if commands is not None else state.get("verify_commands", [])
     if not cmds:

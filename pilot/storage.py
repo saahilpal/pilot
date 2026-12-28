@@ -33,7 +33,7 @@ def _pid_alive(pid: int) -> bool:
 class FileLock:
     """Cross-platform lockfile using atomic O_CREAT | O_EXCL with stale-lock recovery."""
 
-    def __init__(self, lock_path: Path, timeout_s: float = 5.0, stale_s: float = 30.0) -> None:
+    def __init__(self, lock_path: Path, timeout_s: float = 5.0, stale_s: float = 4.0) -> None:
         self.lock_path = Path(lock_path)
         self.timeout_s = timeout_s
         self.stale_s = stale_s

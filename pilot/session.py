@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.security import build_clean_env
-from pilot.storage import read_json
+from pilot.storage import project_lock, read_json, write_json_atomic
 
 
 def _read_git_log(repo_root: Path, max_count: int = 5) -> list[str]:
@@ -60,6 +60,10 @@ def session_start(repo_root: Path, smoke_cmd: str | None = None) -> dict[str, An
     smoke = _run_smoke(repo_root, cmd) if cmd else None
     ok = True if smoke is None else bool(smoke["ok"])
 
+    setup_prompt = None
+    if not state.get("setup_done") and not state.get("setup_declined"):
+        setup_prompt = "Launch the setup agent?"
+
     return {
         "ok": ok,
         "state": state,
@@ -67,7 +71,32 @@ def session_start(repo_root: Path, smoke_cmd: str | None = None) -> dict[str, An
         "progress": progress,
         "git_log": git_log,
         "smoke": smoke,
+        "setup_prompt": setup_prompt,
     }
+
+
+def record_setup_choice(
+    repo_root: Path,
+    *,
+    accepted: bool,
+    repo_type: str | None = None,
+    context_choice: str | None = None,
+) -> dict[str, Any]:
+    """Persist Sara setup acceptance/decline and repo baseline metadata."""
+    agent_dir = repo_root / ".agent"
+    with project_lock(agent_dir):
+        state = read_json(agent_dir / "state.json", {})
+        if accepted:
+            state["setup_done"] = True
+            state["setup_declined"] = False
+            if repo_type:
+                state["repo_type"] = repo_type
+            if context_choice:
+                state["context_choice"] = context_choice
+        else:
+            state["setup_declined"] = True
+        write_json_atomic(agent_dir / "state.json", state)
+    return state
 
 
 def session_end(repo_root: Path, summary: str) -> Path:

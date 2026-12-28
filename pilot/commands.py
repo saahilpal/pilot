@@ -6,12 +6,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from pilot.agents import load_roster
+from pilot.agents import load_company_roster, load_roster
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
 from pilot.installer import detect_apps
 from pilot.kickoff import load_topics
 from pilot.memory import read_memory_summary
 from pilot.skills import PERMISSIVE_LICENSES
+from pilot.state_machine import REQUIRED_DOCS, generate_rules_report
 from pilot.storage import read_json
 
 SLASH_COMMANDS: tuple[str, ...] = (
@@ -29,6 +30,33 @@ SLASH_COMMANDS: tuple[str, ...] = (
     "docs",
 )
 
+PILOT_CHAT_COMMANDS: tuple[str, ...] = (
+    "help",
+    "setup",
+    "status",
+    "plan",
+    "approve",
+    "build",
+    "fix",
+    "qa",
+    "red",
+    "docs",
+    "research",
+    "skills",
+    "expert",
+    "mcp",
+    "writer",
+    "retro",
+    "stop",
+)
+
+_CHAT_ALIASES: dict[str, str] = {
+    "newproject": "setup",
+    "refresh-expert": "expert",
+    "hunt-skills": "skills",
+    "team": "help",
+}
+
 _COMMAND_DESCRIPTIONS: dict[str, str] = {
     "newproject": "Start a new Pilot project kickoff and load base/extra discovery topics.",
     "status": "Show current phase, active run checkpoint, and detected host apps.",
@@ -42,9 +70,23 @@ _COMMAND_DESCRIPTIONS: dict[str, str] = {
     "decisions": "List recorded project decisions from .agent/decisions.json.",
     "refresh-expert": "Inspect project domain expert status and path.",
     "docs": "Show the 4 design-freeze docs and their user approval status.",
+    "help": "List available /pilot chat commands and company roles.",
+    "setup": "Inspect or trigger Sara's onboarding setup status.",
+    "plan": "Show current design/plan phase and rules compliance.",
+    "approve": "Show doc approval status (only the human may approve docs).",
+    "build": "Show Build readiness and active single-writer lock.",
+    "fix": "Show debugger/fix guidance and failing test command.",
+    "qa": "Show Quinn's QA verification commands and feature status.",
+    "red": "Show Mike's red-team vault path and local-only test scope.",
+    "research": "List researcher notes under .agent/notes/researcher/.",
+    "expert": "Inspect project domain experts.",
+    "mcp": "Inspect configured MCP servers (including Synapse).",
+    "writer": "Show current single-writer lock owner.",
+    "retro": "Show post-cycle retro checklist guidance and mistakes.md path.",
+    "stop": "Save a stop checkpoint and summarize current blockers.",
 }
 
-_DOC_NAMES = ("01-product.md", "02-design.md", "03-quality.md", "04-plan.md")
+_DOC_NAMES = REQUIRED_DOCS
 
 
 def _validate_command(name: str) -> None:
@@ -153,8 +195,15 @@ def _cmd_decisions(root: Path) -> dict[str, Any]:
 
 
 def _cmd_refresh_expert(root: Path) -> dict[str, Any]:
-    expert_path = root / ".agent" / "expert.md"
-    return {"expert_exists": expert_path.is_file(), "path": str(expert_path)}
+    experts = sorted((root / ".agent" / "experts").glob("*/expert.md"))
+    legacy = root / ".agent" / "expert.md"
+    if legacy.is_file():
+        experts.append(legacy)
+    return {
+        "expert_exists": bool(experts),
+        "path": str(experts[0]) if experts else str(root / ".agent" / "experts"),
+        "paths": [str(p) for p in experts],
+    }
 
 
 def _cmd_docs(root: Path) -> dict[str, Any]:
@@ -173,6 +222,85 @@ def _cmd_docs(root: Path) -> dict[str, Any]:
     return {"docs": docs, "approvals": approvals}
 
 
+def _cmd_help(root: Path) -> dict[str, Any]:
+    return {
+        "chat_commands": list(PILOT_CHAT_COMMANDS),
+        "legacy_aliases": list(SLASH_COMMANDS),
+        "company_roles": sorted(load_company_roster().keys()),
+    }
+
+
+def _cmd_setup(root: Path) -> dict[str, Any]:
+    state = read_json(root / ".agent" / "state.json", {})
+    return {
+        "setup_done": bool(state.get("setup_done", False)),
+        "setup_declined": bool(state.get("setup_declined", False)),
+        "prompt": None if (state.get("setup_done") or state.get("setup_declined")) else "Launch the setup agent?",
+    }
+
+
+def _cmd_plan(root: Path) -> dict[str, Any]:
+    return generate_rules_report(root / ".agent")
+
+
+def _cmd_approve(root: Path) -> dict[str, Any]:
+    return {
+        "note": "Only the human approves. Use chat approval or `pilot approve <doc>`.",
+        **_cmd_docs(root),
+    }
+
+
+def _cmd_build(root: Path) -> dict[str, Any]:
+    state = read_json(root / ".agent" / "state.json", {})
+    return {
+        "phase": state.get("phase", "Discover"),
+        "single_writer_owner": state.get("single_writer_owner"),
+    }
+
+
+def _cmd_fix(root: Path) -> dict[str, Any]:
+    state = read_json(root / ".agent" / "state.json", {})
+    return {"verify_commands": state.get("verify_commands", []), "hint": "Write failing test first, then fix."}
+
+
+def _cmd_qa(root: Path) -> dict[str, Any]:
+    features = read_json(root / ".agent" / "features.json", {"features": []}).get("features", [])
+    return {"features_total": len(features), "passing": sum(1 for f in features if f.get("status") == "pass")}
+
+
+def _cmd_red(root: Path) -> dict[str, Any]:
+    vault_dir = root / ".agent" / "vault" / "claude-red"
+    return {"vault_exists": vault_dir.is_dir(), "vault_path": str(vault_dir), "allowed_agent": "mike"}
+
+
+def _cmd_research(root: Path) -> dict[str, Any]:
+    notes = sorted((root / ".agent" / "notes" / "researcher").glob("*.md"))
+    return {"notes": [str(p) for p in notes]}
+
+
+def _cmd_mcp(root: Path) -> dict[str, Any]:
+    mcp_json = read_json(root / ".mcp.json", {})
+    return {"mcp_servers": sorted((mcp_json.get("mcpServers") or {}).keys())}
+
+
+def _cmd_writer(root: Path) -> dict[str, Any]:
+    state = read_json(root / ".agent" / "state.json", {})
+    return {"single_writer_owner": state.get("single_writer_owner")}
+
+
+def _cmd_retro(root: Path) -> dict[str, Any]:
+    mistakes = root / ".agent" / "memory" / "mistakes.md"
+    return {"mistakes_exists": mistakes.is_file(), "mistakes_path": str(mistakes)}
+
+
+def _cmd_stop(root: Path) -> dict[str, Any]:
+    agent_dir = root / ".agent"
+    state = read_json(agent_dir / "state.json", {})
+    run_id = state.get("active_run_id") or "default"
+    ckpt = write_checkpoint(agent_dir, run_id, step="user:stop", next_action="Resume when ready")
+    return {"stopped": True, "checkpoint": ckpt}
+
+
 _HANDLERS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "newproject": _cmd_newproject,
     "status": _cmd_status,
@@ -186,11 +314,41 @@ _HANDLERS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "decisions": _cmd_decisions,
     "refresh-expert": _cmd_refresh_expert,
     "docs": _cmd_docs,
+    "help": _cmd_help,
+    "setup": _cmd_setup,
+    "plan": _cmd_plan,
+    "approve": _cmd_approve,
+    "build": _cmd_build,
+    "fix": _cmd_fix,
+    "qa": _cmd_qa,
+    "red": _cmd_red,
+    "research": _cmd_research,
+    "expert": _cmd_refresh_expert,
+    "mcp": _cmd_mcp,
+    "writer": _cmd_writer,
+    "retro": _cmd_retro,
+    "stop": _cmd_stop,
 }
 
 
+def parse_chat_command(text: str) -> str | None:
+    """Parse '/pilot <cmd>', 'pilot <cmd>', or '/<cmd>' from chat text."""
+    raw = text.strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    if low.startswith("/pilot ") or low.startswith("pilot "):
+        cmd = low.split(None, 2)[1]
+    elif low.startswith("/"):
+        cmd = low[1:].split(None, 1)[0]
+    else:
+        return None
+    return cmd if cmd in _HANDLERS else None
+
+
 def dispatch_slash_command(root: Path, name: str) -> dict[str, Any]:
-    """Dispatch a Pilot slash command against project root and return structured result."""
-    _validate_command(name)
-    data = _HANDLERS[name](root)
-    return {"ok": True, "command": name, "data": data}
+    """Dispatch a Pilot slash or chat command against project root."""
+    parsed = parse_chat_command(name) or name.strip().lower()
+    _validate_command(parsed)
+    data = _HANDLERS[parsed](root)
+    return {"ok": True, "command": parsed, "data": data}
