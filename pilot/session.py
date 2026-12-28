@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.security import build_clean_env
-from pilot.storage import project_lock, read_json, write_json_atomic
+from pilot.storage import project_lock, read_json, seal_state_files, write_json_atomic
 
 
 def _read_git_log(repo_root: Path, max_count: int = 5) -> list[str]:
@@ -150,11 +150,13 @@ def setup_auto(repo_root: Path, *, use_case: str | None = None) -> dict[str, Any
         state["setup_declined"] = False
         state["repo_type"] = profile["repo_type"]
         state["detected_stack"] = profile["stack"]
+        state["seal_required"] = True
         if use_case:
             state["use_case"] = use_case
         if profile["suggested_verify"] and not state.get("verify_commands"):
             state["verify_commands"] = [profile["suggested_verify"]]
         write_json_atomic(agent_dir / "state.json", state)
+        seal_state_files(agent_dir)
     return {**state, "profile": profile}
 
 

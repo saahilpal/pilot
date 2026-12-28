@@ -52,7 +52,7 @@ _SHELL_SECRET_RE = re.compile(
     r"(?:^|[\s/\"'])\.env(?:\.(?!example\b)[a-zA-Z0-9_.-]+)?(?=$|[\s\"'])"
 )
 _SHELL_WRITE_RE = re.compile(
-    r"(?:>|>>|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\bpython\d*\b)"
+    r"(?:>|>>|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\bpython\d*\b|\bnode\b|\bbash\b|\bsh\b|\bzsh\b|\bperl\b|\bruby\b)"
 )
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),

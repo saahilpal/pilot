@@ -10,6 +10,7 @@ from typing import Any
 from pilot.storage import (
     project_lock,
     read_json,
+    seal_state_files,
     verify_state_integrity,
     write_json_atomic,
 )
@@ -144,7 +145,10 @@ def transition_phase(
         state["phase"] = target_phase
         if target_phase == "Build":
             state.setdefault("single_writer_owner", None)
+            state["seal_required"] = True
         write_json_atomic(agent_dir / "state.json", state)
+        if target_phase == "Build":
+            seal_state_files(agent_dir)
     return state
 
 

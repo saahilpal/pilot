@@ -60,8 +60,10 @@ from pilot.state_machine import (
 )
 from pilot.storage import (
     append_event,
+    compact_jsonl,
     project_lock,
     read_json,
+    verify_event_chain,
     verify_state_integrity,
     write_json_atomic,
 )
@@ -184,6 +186,8 @@ def _run_doctor(root: Path) -> dict[str, Any]:
     agent_dir = root / ".agent"
     py_cmd = detect_python_command()
     seal_ok, seal_errors = verify_state_integrity(agent_dir)
+    run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")
+    chain_ok, chain_errors = verify_event_chain(agent_dir / "runs" / run_id / "events.jsonl")
     apps = detect_apps(project_root=root)
 
     def _has_pilot_hook(path: Path) -> bool:
@@ -203,6 +207,8 @@ def _run_doctor(root: Path) -> dict[str, Any]:
         "synap_ok": detect_synapse(),
         "seal_ok": seal_ok,
         "seal_errors": seal_errors,
+        "event_chain_ok": chain_ok,
+        "event_chain_errors": chain_errors,
         "detected_apps": apps,
         "installed_hooks": installed_hooks,
         "host_enforcement": {
@@ -402,6 +408,15 @@ def main(argv: list[str] | None = None) -> int:
 
     p_diff = sub.add_parser("diff-preview", help="Show intent-clustered diff summary")
     p_diff.add_argument("--json", action="store_true")
+
+    p_compact = sub.add_parser("compact", help="Compact events.jsonl and episodes.jsonl logs")
+    p_compact.add_argument("--keep", type=int, default=50)
+    p_compact.add_argument("--json", action="store_true")
+
+    p_vault = sub.add_parser("vault", help="Inspect Mike's isolated red-team vault")
+    vault_sub = p_vault.add_subparsers(dest="vault_command", required=True)
+    p_vault_status = vault_sub.add_parser("status")
+    p_vault_status.add_argument("--json", action="store_true")
 
     p_slop = sub.add_parser("slop", help="Scan and clean AI slop across the project")
     slop_sub = p_slop.add_subparsers(dest="slop_command", required=True)
@@ -778,6 +793,24 @@ def main(argv: list[str] | None = None) -> int:
             _emit("diff-preview", True, build_intent_diff_preview(root), as_json=as_json)
             return 0
 
+        if args.command == "compact":
+            run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")
+            ev_res = compact_jsonl(agent_dir / "runs" / run_id / "events.jsonl", keep=args.keep, rechain=True)
+            ep_res = compact_jsonl(agent_dir / "memory" / "episodes.jsonl", keep=args.keep, rechain=False)
+            _emit("compact", True, {"events": ev_res, "episodes": ep_res}, as_json=as_json)
+            return 0
+
+        if args.command == "vault":
+            if args.vault_command == "status":
+                vdir = agent_dir / "vault" / "claude-red"
+                _emit(
+                    "vault",
+                    True,
+                    {"vault_exists": vdir.is_dir(), "path": str(vdir), "allowed_agent": "mike"},
+                    as_json=as_json,
+                )
+                return 0
+
         if args.command == "slop":
             targets = [Path(p) if Path(p).is_absolute() else (root / p) for p in (args.paths or [])] or None
             if args.slop_command == "scan":
@@ -842,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
     except Exception as exc:
-        _emit(args.command, False, None, str(exc))
+        _emit(args.command, False, None, str(exc), as_json=as_json)
         return 1
 
     return 0

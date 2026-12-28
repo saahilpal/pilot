@@ -136,6 +136,8 @@ def create_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
     safe_name = _safe_worktree_name(name)
     wt_dir = repo_root / ".agent" / "worktrees" / safe_name
     branch = f"pilot-wt/{safe_name}"
+    if wt_dir.exists() or _git(repo_root, "rev-parse", "--verify", branch).returncode == 0:
+        drop_worktree_sandbox(repo_root, safe_name)
     wt_dir.parent.mkdir(parents=True, exist_ok=True)
     proc = _git(repo_root, "worktree", "add", "-b", branch, str(wt_dir))
     if proc.returncode != 0:
@@ -161,6 +163,12 @@ def drop_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
 def merge_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
     """Fast-forward or merge verified worktree branch into current branch, then clean up."""
     safe_name = _safe_worktree_name(name)
+    wt_dir = repo_root / ".agent" / "worktrees" / safe_name
+    if not wt_dir.is_dir():
+        raise FileNotFoundError(f"Worktree not found: {wt_dir}")
+    dirty = _git(wt_dir, "status", "--porcelain")
+    if dirty.stdout.strip():
+        raise RuntimeError("Worktree has uncommitted changes; commit or drop before merging.")
     branch = f"pilot-wt/{safe_name}"
     merge = _git(repo_root, "merge", "--no-ff", branch, "-m", f"merge pilot worktree {safe_name}")
     if merge.returncode != 0:

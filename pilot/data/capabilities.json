@@ -30,5 +30,16 @@
     "low_confidence": [
       "agy hook payload agent identity field varies by host build"
     ]
+  },
+  "generic": {
+    "pre_tool_use_file_edits": false,
+    "agent_identity_in_hooks": false,
+    "option_card_tool": null,
+    "option_card_fallback": "AGENTS.md / .agents/skills/pilot/SKILL.md",
+    "hooks_format": "prompt-only (no native tool-block hooks)",
+    "synapse_mcp": ".mcp.json",
+    "low_confidence": [
+      "Generic hosts rely on AGENTS.md instructions and CLI checks rather than hard PreToolUse hooks"
+    ]
   }
 }

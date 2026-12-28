@@ -185,18 +185,92 @@ def _scrub_value(value: Any) -> Any:
     return value
 
 
+def _entry_digest(record_core: dict[str, Any]) -> str:
+    canonical = json.dumps(record_core, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def append_event(agent_dir: Path, run_id: str, event_type: str, details: dict[str, Any]) -> Path:
-    """Append a structured JSONL event with secrets and forbidden keys stripped."""
+    """Append a hash-chained structured JSONL event with secrets and forbidden keys stripped."""
     log_path = agent_dir / "runs" / run_id / "events.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
+    prev_sha = "0" * 64
+    if log_path.is_file():
+        lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        if lines:
+            try:
+                last = json.loads(lines[-1])
+                prev_sha = str(last.get("entry_sha256") or prev_sha)
+            except json.JSONDecodeError:
+                pass
+    core = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "event": event_type,
         "details": _scrub_value(details),
+        "prev_sha256": prev_sha,
     }
+    record = {**core, "entry_sha256": _entry_digest(core)}
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
     return log_path
+
+
+def verify_event_chain(log_path: Path) -> tuple[bool, list[str]]:
+    """Verify hash-chained events.jsonl integrity. Returns (ok, errors)."""
+    if not log_path.is_file():
+        return True, []
+    errors: list[str] = []
+    expected_prev = "0" * 64
+    for idx, line in enumerate(log_path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError as exc:
+            errors.append(f"Line {idx}: invalid JSON ({exc})")
+            continue
+        if "entry_sha256" not in rec:
+            continue
+        if rec.get("prev_sha256") != expected_prev:
+            errors.append(f"Line {idx}: prev_sha256 mismatch")
+        core = {
+            "ts": rec.get("ts"),
+            "event": rec.get("event"),
+            "details": rec.get("details"),
+            "prev_sha256": rec.get("prev_sha256"),
+        }
+        actual_sha = _entry_digest(core)
+        if rec.get("entry_sha256") != actual_sha:
+            errors.append(f"Line {idx}: entry_sha256 tampered")
+        expected_prev = str(rec.get("entry_sha256"))
+    return len(errors) == 0, errors
+
+
+def compact_jsonl(path: Path, keep: int = 50, *, rechain: bool = False) -> dict[str, Any]:
+    """Keep the most recent `keep` lines of a JSONL file, optionally re-chaining hashes."""
+    if not path.is_file():
+        return {"path": str(path), "before": 0, "after": 0}
+    lines = [ln for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    before = len(lines)
+    kept = lines[-keep:] if keep > 0 else []
+    if rechain:
+        rebuilt: list[str] = []
+        prev_sha = "0" * 64
+        for ln in kept:
+            rec = json.loads(ln)
+            core = {
+                "ts": rec.get("ts"),
+                "event": rec.get("event"),
+                "details": rec.get("details"),
+                "prev_sha256": prev_sha,
+            }
+            entry_sha = _entry_digest(core)
+            rebuilt.append(json.dumps({**core, "entry_sha256": entry_sha}))
+            prev_sha = entry_sha
+        path.write_text(("\n".join(rebuilt) + "\n") if rebuilt else "", encoding="utf-8", newline="\n")
+    else:
+        path.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8", newline="\n")
+    return {"path": str(path), "before": before, "after": len(kept)}
 
 
 def regenerate_views(agent_dir: Path) -> None:
@@ -204,8 +278,9 @@ def regenerate_views(agent_dir: Path) -> None:
     decisions_data = read_json(agent_dir / "decisions.json", {"decisions": []})
     lines = ["# Decision Log", "", "> Generated from `decisions.json`. Do not edit by hand.", "", "| ID | Topic | Status | Choice | Reason |", "| :--- | :--- | :--- | :--- | :--- |"]
     for d in decisions_data.get("decisions", []):
+        esc = lambda val: str(val).replace("|", r"\|").replace("\n", " ")
         lines.append(
-            f"| {d.get('id', '')} | {d.get('topic', '')} | {d.get('status', '')} | {d.get('choice', '')} | {d.get('reason', '')} |"
+            f"| {esc(d.get('id', ''))} | {esc(d.get('topic', ''))} | {esc(d.get('status', ''))} | {esc(d.get('choice', ''))} | {esc(d.get('reason', ''))} |"
         )
     dec_md = agent_dir / "kickoff" / "decisions.md"
     dec_md.parent.mkdir(parents=True, exist_ok=True)

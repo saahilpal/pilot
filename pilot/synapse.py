@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import tomllib
@@ -144,3 +145,73 @@ def plan_targeted_reads(
         for rel_path in candidates
         if any(term in rel_path.lower() for term in terms)
     ]
+
+
+def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
+    """Build an AST symbol + import-graph PageRank repo map within max_bytes."""
+    files = build_fallback_repo_map(repo_root, max_files=200)
+    py_files = [f for f in files if f.endswith(".py")]
+    if not py_files:
+        return "\n".join(files)[:max_bytes]
+
+    symbols: dict[str, list[str]] = {}
+    imports_map: dict[str, set[str]] = {f: set() for f in py_files}
+    stem_to_file = {Path(f).stem: f for f in py_files}
+
+    for rel in py_files:
+        try:
+            tree = ast.parse(
+                (repo_root / rel).read_text(encoding="utf-8", errors="replace")
+            )
+        except SyntaxError:
+            symbols[rel] = []
+            continue
+        sigs: list[str] = []
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                sigs.append(f"class {node.name}")
+            elif isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef)
+            ) and not node.name.startswith("_"):
+                sigs.append(f"def {node.name}()")
+        symbols[rel] = sigs[:12]
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    mod = alias.name.split(".")[-1]
+                    if mod in stem_to_file and stem_to_file[mod] != rel:
+                        imports_map[rel].add(stem_to_file[mod])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mod = node.module.split(".")[-1]
+                if mod in stem_to_file and stem_to_file[mod] != rel:
+                    imports_map[rel].add(stem_to_file[mod])
+
+    # Lightweight 10-iteration PageRank over import graph
+    n = len(py_files)
+    ranks = {f: 1.0 / n for f in py_files}
+    for _ in range(10):
+        next_ranks = {f: 0.15 / n for f in py_files}
+        for src, targets in imports_map.items():
+            if targets:
+                share = 0.85 * ranks[src] / len(targets)
+                for dst in targets:
+                    next_ranks[dst] += share
+            else:
+                share = 0.85 * ranks[src] / n
+                for dst in py_files:
+                    next_ranks[dst] += share
+        ranks = next_ranks
+
+    ranked = sorted(py_files, key=lambda f: ranks[f], reverse=True)
+    out_lines: list[str] = []
+    used_bytes = 0
+    for rel in ranked:
+        sigs = ", ".join(symbols.get(rel, []))
+        line = f"{rel}: {sigs}" if sigs else rel
+        line_bytes = len(line.encode("utf-8")) + 1
+        if used_bytes + line_bytes > max_bytes:
+            break
+        out_lines.append(line)
+        used_bytes += line_bytes
+    return "\n".join(out_lines)
