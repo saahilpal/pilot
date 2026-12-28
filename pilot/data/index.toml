@@ -23,7 +23,7 @@ when = "Building or fixing web/mobile UI"
 write_paths = ["src/ui/", "web/", "app/"]
 effort = "medium"
 internet = false
-skills = ["frontend-design", "accessibility-a11y", "deslop"]
+skills = ["frontend-design", "impeccable", "accessibility-a11y", "deslop"]
 
 [agents.database]
 role = "Schemas, migrations, and query tuning"
