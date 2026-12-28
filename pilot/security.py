@@ -120,8 +120,8 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     """Evaluate a normalized HookEvent. Returns (allowed, reason)."""
     command = str(event.get("command") or "")
     target_paths = [str(p) for p in event.get("target_paths") or []]
-    raw_agent = str(event.get("agent_name") or "").lower()
-    agent_name = resolve_specialist_name(raw_agent) if raw_agent else ""
+    raw_agent = str(event.get("agent_name") or "main").strip().lower() or "main"
+    agent_name = resolve_specialist_name(raw_agent)
     is_write = bool(event.get("is_write", False))
 
     if command:
@@ -152,6 +152,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                         "Blocked shell modification of protected .agent state file.",
                     )
                 if agent_name in (
+                    "main",
                     "backend",
                     "frontend",
                     "debugger",
@@ -188,8 +189,20 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 "/.agent/vault/" in f"/{norm}" or norm.startswith(".agent/vault/")
             ):
                 return False, f"Only 'mike' may access vault path: {p}"
-            if any(norm == h or norm.endswith(f"/{h}") for h in _HOOK_CONFIG_PATHS):
+            if any(
+                norm == h or norm.endswith(f"/{h}") for h in _HOOK_CONFIG_PATHS
+            ) or any(
+                f"/{prefix}" in f"/{norm}"
+                for prefix in (".claude/", ".codex/", ".agents/hooks")
+            ):
                 return False, f"Agents cannot modify host hook config: {p}"
+            if agent_name == "main" and (
+                norm == "tests" or norm.startswith("tests/") or "/tests/" in norm
+            ):
+                return (
+                    False,
+                    "Default agent 'main' cannot modify tests/; use 'tester' (Sara/Sam).",
+                )
 
     roster = load_roster()
     if agent_name in roster:
