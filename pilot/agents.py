@@ -17,6 +17,7 @@ ANTI_SLOP_RULES = (
     "No stubs, TODO/FIXME placeholders, unused imports, debug prints, or silent excepts.",
     "Never weaken or edit tests to make broken code pass.",
     "Only claim verified behavior backed by fresh command output.",
+    "Say 'NO — [evidence]' when a proposal breaks invariants or adds bloat; never agree to please.",
 )
 
 

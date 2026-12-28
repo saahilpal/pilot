@@ -101,6 +101,12 @@ def _build_parser() -> argparse.ArgumentParser:
                 default="core",
                 help="Agent team profile (core or company)",
             )
+            p_inst.add_argument(
+                "-y",
+                "--yes",
+                action="store_true",
+                help="Accept defaults for non-interactive setup",
+            )
         p_inst.add_argument("--json", action="store_true", help="Output result as JSON")
 
     p_cmd = sub.add_parser("cmd")

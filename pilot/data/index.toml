@@ -7,7 +7,7 @@ when = "Before major design or cross-module boundaries"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["codebase-design", "brainstorming", "creative-ideation"]
+skills = ["deep-architecture", "anti-sycophancy", "codebase-design", "creative-ideation"]
 
 [agents.backend]
 role = "Server, CLI, and core logic implementation"
@@ -39,7 +39,7 @@ when = "Reviewing auth, inputs, or risky handoffs"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["security-audit", "secrets-hygiene"]
+skills = ["security-audit", "secrets-hygiene", "anti-sycophancy"]
 
 [agents.debugger]
 role = "Root-cause diagnosis from failing traces"
@@ -87,7 +87,7 @@ when = "Checking 4 docs or risky code handoffs"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["review-diff", "deslop"]
+skills = ["review-diff", "deslop", "anti-sycophancy"]
 
 [agents.docs]
 role = "Product, design, quality, and plan docs"

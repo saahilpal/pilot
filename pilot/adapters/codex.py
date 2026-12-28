@@ -62,6 +62,7 @@ class CodexAdapter(AppAdapter):
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Only one agent writes source code at a time. Never edit `.agent/approvals.json`.\n"
             "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
+            "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
         from pilot.agents import load_roster
 

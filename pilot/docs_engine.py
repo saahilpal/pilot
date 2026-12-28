@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -179,4 +180,59 @@ def check_doc_drift(repo_root: Path) -> list[str]:
         fid = str(feat.get("id", "")).strip()
         if fid and fid not in content:
             warnings.append(f"Feature {fid} missing from 01-product.md")
+    return warnings
+
+
+_CONVICTION_PREFIX_RE = re.compile(
+    r"^\s*(?:i\s+(?:think|believe|feel|am\s+sure|am\s+convinced)\s+(?:that\s+)?|"
+    r"obviously,?\s+|clearly,?\s+|just\s+|simply\s+)",
+    re.IGNORECASE,
+)
+_CONVICTION_INLINE_RE = re.compile(
+    r"\b(?:obviously|clearly|just|simply)\b\s*,?\s*",
+    re.IGNORECASE,
+)
+
+
+def neutralize_prompt_framing(text: str) -> str:
+    """Strip first-person conviction prefixes and filler adverbs into neutral framing."""
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+    while True:
+        updated = _CONVICTION_PREFIX_RE.sub("", cleaned, count=1).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+    cleaned = _CONVICTION_INLINE_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if cleaned and cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
+
+def check_design_rigor(agent_dir: Path) -> list[str]:
+    """Check that 02-design.md and 04-plan-and-risks.md include alternatives/trade-offs or non-goals/risks."""
+    docs_dir = agent_dir / "docs"
+    checks = (
+        (
+            "02-design.md",
+            ("alternative", "rejected", "trade-off", "tradeoff", "non-goal"),
+            "02-design.md missing alternatives/trade-offs or non-goals",
+        ),
+        (
+            "04-plan-and-risks.md",
+            ("risk", "non-goal", "mitigation", "rollback"),
+            "04-plan-and-risks.md missing risks or non-goals",
+        ),
+    )
+    warnings: list[str] = []
+    for filename, keywords, message in checks:
+        doc_path = docs_dir / filename
+        if not doc_path.is_file():
+            warnings.append(f"Missing {filename}")
+            continue
+        low = doc_path.read_text(encoding="utf-8").lower()
+        if not any(kw in low for kw in keywords):
+            warnings.append(message)
     return warnings
