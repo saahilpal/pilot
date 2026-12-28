@@ -73,6 +73,7 @@ class ClaudeAdapter(AppAdapter):
             "# Pilot (Claude Code)\n\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Never run `pilot approve`. Only the user approves.\n"
+            "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
         )
         from pilot.commands import SLASH_COMMANDS, render_slash_command_markdown
 

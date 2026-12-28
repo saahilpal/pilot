@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.security import build_clean_env
+from pilot.slop import scan_ai_slop
 from pilot.storage import (
     project_lock,
     read_json,
@@ -88,6 +89,11 @@ def run_verifier(
             }
         )
 
+    slop_findings = scan_ai_slop(repo_root)
+    slop_ok = len(slop_findings) == 0
+    if not slop_ok:
+        all_ok = False
+
     new_status = "pass" if all_ok else "fail"
     with project_lock(agent_dir):
         fdata = read_json(agent_dir / "features.json", {"features": []})
@@ -98,4 +104,10 @@ def run_verifier(
         write_json_atomic(agent_dir / "features.json", fdata)
         regenerate_views(agent_dir)
 
-    return {"ok": all_ok, "status": new_status, "results": results}
+    return {
+        "ok": all_ok,
+        "status": new_status,
+        "results": results,
+        "slop_ok": slop_ok,
+        "slop_findings": slop_findings[:20],
+    }

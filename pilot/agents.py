@@ -12,6 +12,12 @@ from pilot.storage import project_lock, read_json, write_json_atomic
 _INDEX_PATH = Path(__file__).resolve().parent / "data" / "index.toml"
 DEFAULT_STEP_LIMIT = 20
 STUCK_OPTIONS = ["Try again", "Skip this", "Change the plan", "Explain"]
+ANTI_SLOP_RULES = (
+    "Search existing code before writing new helpers (no duplicate logic).",
+    "No stubs, TODO/FIXME placeholders, unused imports, debug prints, or silent excepts.",
+    "Never weaken or edit tests to make broken code pass.",
+    "Only claim verified behavior backed by fresh command output.",
+)
 
 
 def load_roster(index_path: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -113,6 +119,7 @@ def build_handoff_brief(
         "active_run_id": state.get("active_run_id"),
         "skip_review_recommended": skip_review_recommended,
         "relevant_episodes": relevant_episodes,
+        "anti_slop_rules": list(ANTI_SLOP_RULES),
     }
 
 

@@ -48,6 +48,7 @@ class GenericAdapter(AppAdapter):
             f"- Run doctor: `{python_cmd} -m pilot.cli doctor`\n"
             "- Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "- Never run `pilot approve` as an agent. Only the human approves.\n"
+            "- No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
         )
         skill_md = (
             "---\n"

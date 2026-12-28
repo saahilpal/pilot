@@ -61,6 +61,7 @@ class CodexAdapter(AppAdapter):
             "# Pilot (Codex CLI)\n\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Only one agent writes source code at a time. Never edit `.agent/approvals.json`.\n"
+            "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
         )
         from pilot.agents import load_roster
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
 from pathlib import Path
 from typing import Any
@@ -63,27 +64,28 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
             {"file": rel, "line": ln, "kind": "unused_import", "detail": f"Unused import '{name}'"}
         )
 
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(node.body) == 1:
-            stmt = node.body[0]
-            is_pass = isinstance(stmt, ast.Pass)
-            is_ellipsis = isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
-            if is_pass or is_ellipsis:
-                findings.append(
-                    {"file": rel, "line": node.lineno, "kind": "stub_function", "detail": f"Stub function '{node.name}'"}
-                )
-        if isinstance(node, ast.ExceptHandler):
-            if node.type is None or (
-                isinstance(node.type, ast.Name)
-                and node.type.id == "Exception"
-                and len(node.body) == 1
-                and isinstance(node.body[0], ast.Pass)
-            ):
-                findings.append(
-                    {"file": rel, "line": node.lineno, "kind": "silent_except", "detail": "Broad or silent except block"}
-                )
-
     is_test_or_cli = path.name == "cli.py" or "tests" in path.parts or path.name.startswith("test_")
+    if not is_test_or_cli:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(node.body) == 1:
+                stmt = node.body[0]
+                is_pass = isinstance(stmt, ast.Pass)
+                is_ellipsis = isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
+                if is_pass or is_ellipsis:
+                    findings.append(
+                        {"file": rel, "line": node.lineno, "kind": "stub_function", "detail": f"Stub function '{node.name}'"}
+                    )
+            if isinstance(node, ast.ExceptHandler):
+                if node.type is None or (
+                    isinstance(node.type, ast.Name)
+                    and node.type.id == "Exception"
+                    and len(node.body) == 1
+                    and isinstance(node.body[0], ast.Pass)
+                ):
+                    findings.append(
+                        {"file": rel, "line": node.lineno, "kind": "silent_except", "detail": "Broad or silent except block"}
+                    )
+
     for idx, line in enumerate(src.splitlines(), start=1):
         if not is_test_or_cli and _TODO_RE.search(line):
             findings.append({"file": rel, "line": idx, "kind": "todo_marker", "detail": line.strip()})
@@ -121,6 +123,33 @@ def scan_ai_slop(root: Path, paths: list[Path] | None = None) -> list[dict[str, 
                 m = _AI_FILLER_RE.search(line)
                 if m:
                     findings.append({"file": rel, "line": idx, "kind": "ai_filler_prose", "detail": m.group(0)})
+
+    if paths is None:
+        seen_bodies: dict[str, tuple[str, int, str]] = {}
+        for path in _iter_target_files(root_res, paths=None):
+            if path.suffix.lower() != ".py" or "tests" in path.parts or path.name.startswith("test_"):
+                continue
+            try:
+                rel = path.resolve().relative_to(root_res).as_posix()
+                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
+            except (SyntaxError, ValueError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(node.body) >= 2:
+                    body_dump = "".join(ast.dump(s, include_attributes=False) for s in node.body)
+                    digest = hashlib.sha256(body_dump.encode("utf-8")).hexdigest()[:16]
+                    if digest in seen_bodies:
+                        first_rel, first_ln, first_name = seen_bodies[digest]
+                        findings.append(
+                            {
+                                "file": rel,
+                                "line": node.lineno,
+                                "kind": "duplicate_function",
+                                "detail": f"'{node.name}' duplicates '{first_name}' at {first_rel}:{first_ln}",
+                            }
+                        )
+                    else:
+                        seen_bodies[digest] = (rel, node.lineno, node.name)
     return findings
 
 
