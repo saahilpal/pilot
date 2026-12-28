@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pilot.agents import load_company_roster
 from pilot.cli import main as cli_main
 from pilot.git_ops import create_worktree_sandbox, merge_worktree_sandbox
 from pilot.researcher import load_capability_matrix
@@ -166,6 +167,11 @@ class TestV12AuditAndResearchFixes(unittest.TestCase):
                     ["--root", str(root), "compact", "--keep", "2", "--json"]
                 )
             self.assertEqual(rc_c, 0)
+
+    def test_maya_and_sam_are_orchestrator_only(self) -> None:
+        roster = load_company_roster()
+        self.assertIs(roster["maya"]["orchestrator_only"], True)
+        self.assertIs(roster["sam"]["orchestrator_only"], True)
 
 
 if __name__ == "__main__":

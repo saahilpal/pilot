@@ -118,12 +118,14 @@ skills = ["prompt-engineering", "llm-evals"]
 role = "Product Manager"
 job = "needs, priorities, what 'done' means"
 human_facing = true
+orchestrator_only = true
 specialist = "docs"
 
 [company.sam]
 role = "Engineering Manager"
 job = "assigns tasks, handoffs, votes, meeting.md"
 human_facing = true
+orchestrator_only = true
 specialist = "architect"
 
 [company.sara]
