@@ -125,8 +125,11 @@ def commit_milestone(repo_root: Path, message: str, agent_files: list[str]) -> d
 
 
 def _safe_worktree_name(name: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-")
-    if not cleaned:
+    raw = name.strip()
+    if ".." in raw or raw.startswith("."):
+        raise ValueError("Invalid worktree name.")
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw).strip("-")
+    if not cleaned or ".." in cleaned or cleaned.startswith("."):
         raise ValueError("Invalid worktree name.")
     return cleaned
 

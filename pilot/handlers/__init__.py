@@ -94,6 +94,7 @@ def run_doctor(root: Path) -> dict[str, Any]:
         )
 
     return {
+        "initialized": (agent_dir / "state.json").is_file(),
         "python_ok": py_cmd is not None,
         "python_cmd": py_cmd,
         "pilot_on_path": shutil.which("pilot") is not None,

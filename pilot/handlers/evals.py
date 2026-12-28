@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,8 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
             )
         return 0
     event = get_adapter(args.app).normalize_hook(payload)
+    if str(event.agent_name or "").strip().lower() == "user":
+        event = replace(event, agent_name="main")
     run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")
     if args.post:
         warnings = run_post_tool_sensors(root, event.to_dict())

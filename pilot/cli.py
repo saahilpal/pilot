@@ -72,13 +72,36 @@ def _build_parser() -> argparse.ArgumentParser:
         ("init", "Install native hooks and run auto setup in one command"),
     ):
         p_inst = sub.add_parser(name, help=help_text)
-        p_inst.add_argument("--app", action="append", dest="apps")
-        p_inst.add_argument("--no-global", action="store_true")
-        p_inst.add_argument("--fallback-generic", action="store_true")
+        p_inst.add_argument(
+            "--app",
+            action="append",
+            dest="apps",
+            help="Target host app(s) (claude, codex, agy); repeatable",
+        )
+        p_inst.add_argument(
+            "--no-global",
+            action="store_true",
+            help="Skip installing global ~/.agent commands and skills",
+        )
+        p_inst.add_argument(
+            "--fallback-generic",
+            action="store_true",
+            help="Write generic AGENTS.md/SKILL.md when no host app is detected",
+        )
         if name == "init":
-            p_inst.add_argument("--use-case", choices=["existing-repo", "new-repo", "security-audit", "quick-fix"], default=None)
-            p_inst.add_argument("--profile", choices=["core", "company"], default="core")
-        p_inst.add_argument("--json", action="store_true")
+            p_inst.add_argument(
+                "--use-case",
+                choices=["existing-repo", "new-repo", "security-audit", "quick-fix"],
+                default=None,
+                help="Preset workflow use case for auto setup",
+            )
+            p_inst.add_argument(
+                "--profile",
+                choices=["core", "company"],
+                default="core",
+                help="Agent team profile (core or company)",
+            )
+        p_inst.add_argument("--json", action="store_true", help="Output result as JSON")
 
     p_cmd = sub.add_parser("cmd")
     p_cmd.add_argument("name")
@@ -278,13 +301,20 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "status":
+            initialized = (agent_dir / "state.json").is_file()
             state = read_json(agent_dir / "state.json", {})
             ckpt = read_latest_checkpoint(agent_dir)
-            phase_hint = ckpt.get("next_action") if isinstance(ckpt, dict) else "Run `pilot doctor` or `pilot setup --auto`"
+            default_hint = (
+                "Run `pilot init` to initialize Pilot"
+                if not initialized
+                else "Run `pilot doctor` or `pilot setup --auto`"
+            )
+            phase_hint = ckpt.get("next_action") if isinstance(ckpt, dict) else default_hint
             emit(
                 "status",
                 True,
                 {
+                    "initialized": initialized,
                     "state": state,
                     "checkpoint": ckpt,
                     "detected_apps": detect_apps(project_root=root),
@@ -292,12 +322,13 @@ def main(argv: list[str] | None = None) -> int:
                     "node": detect_node(),
                 },
                 as_json=as_json,
-                next_action=str(phase_hint or "Run `pilot doctor`"),
+                next_action=str(phase_hint or default_hint),
             )
             return 0
         if args.command == "doctor":
             data = run_doctor(root)
-            emit("doctor", bool(data["python_ok"] and data["seal_ok"]), data, as_json=as_json)
+            hint = None if data.get("initialized", True) else "Run `pilot init` to initialize Pilot"
+            emit("doctor", bool(data["python_ok"] and data["seal_ok"]), data, as_json=as_json, next_action=hint)
             return 0 if (data["python_ok"] and data["seal_ok"]) else 1
         if args.command == "phase":
             state = transition_phase(agent_dir, args.target, user_signoff=args.signoff)

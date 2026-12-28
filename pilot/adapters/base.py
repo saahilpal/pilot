@@ -9,6 +9,7 @@ from typing import Any
 _WRITE_TOOLS = frozenset(
     {
         "write_file",
+        "write_to_file",
         "edit_file",
         "delete_file",
         "move_file",

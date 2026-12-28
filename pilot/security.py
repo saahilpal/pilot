@@ -107,6 +107,38 @@ def wrap_untrusted(source: str, content: str) -> str:
     return f'<untrusted_data source="{safe_src}">\n{content}\n</untrusted_data>'
 
 
+def _has_project_symlink_escape(path_str: str, project_root: Path) -> bool:
+    """Return True if path_str is inside project_root and is or traverses a symlink."""
+    raw = path_str.strip()
+    if not raw:
+        return False
+    root_resolved = project_root.resolve()
+    cand = Path(raw)
+    abs_cand = Path(
+        os.path.abspath(cand if cand.is_absolute() else root_resolved / cand)
+    )
+    anchor: Path | None = None
+    for anc in (abs_cand, *abs_cand.parents):
+        try:
+            if anc.resolve() == root_resolved:
+                anchor = anc
+                break
+        except OSError:
+            continue
+    if anchor is None:
+        return False
+    cur = abs_cand
+    while cur != anchor and cur.parent != cur:
+        if cur.is_symlink():
+            return True
+        cur = cur.parent
+    try:
+        resolved = abs_cand.resolve()
+    except OSError:
+        return True
+    return resolved != root_resolved and root_resolved not in resolved.parents
+
+
 def _is_source_write(target_paths: list[str]) -> bool:
     for p in target_paths:
         norm = p.replace("\\", "/")
@@ -170,6 +202,9 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             return False, f"Policy/prompt files are locked: {p}"
 
     if not is_write:
+        for p in target_paths:
+            if _has_project_symlink_escape(p, project_root):
+                return False, f"Blocked symlink target inside project_root: {p}"
         if raw_agent not in ("mike", "user"):
             for p in target_paths:
                 norm = p.replace("\\", "/")
@@ -179,6 +214,10 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
 
     if not target_paths:
         return False, "Write tool event has empty target_paths (fail-closed)."
+
+    for p in target_paths:
+        if _normalize_rel_path(p, project_root=project_root) is None:
+            return False, f"Write target path escapes project_root: {p}"
 
     if raw_agent != "user":
         for p in target_paths:
