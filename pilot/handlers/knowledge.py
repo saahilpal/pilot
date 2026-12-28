@@ -28,6 +28,7 @@ from pilot.skills import (
     switch_skills_for_task,
 )
 from pilot.storage import read_json
+from pilot.synapse import analyze_blast_impact
 
 
 def _handle_skills(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> int:
@@ -208,6 +209,9 @@ def dispatch_knowledge_command(
             agent_dir / "experts" / args.domain, new_sources=args.sources
         )
         emit("expert", True, {"path": str(p)}, as_json=as_json)
+        return 0
+    if cmd == "impact":
+        emit("impact", True, analyze_blast_impact(root, args.file), as_json=as_json)
         return 0
     if cmd == "retro":
         if args.retro_command == "checklist":

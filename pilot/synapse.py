@@ -215,3 +215,70 @@ def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
         out_lines.append(line)
         used_bytes += line_bytes
     return "\n".join(out_lines)
+
+
+def _module_name_for_rel(rel: str) -> str:
+    if rel.endswith("/__init__.py"):
+        return rel[:-12].replace("/", ".")
+    if rel.endswith(".py"):
+        return rel[:-3].replace("/", ".")
+    return rel.replace("/", ".")
+
+
+def _file_references_target(
+    tree: ast.AST, rel: str, target_mod: str, target_parent: str, target_stem: str
+) -> bool:
+    rel_parts = Path(rel).parent.parts
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == target_mod or alias.name.startswith(target_mod + "."):
+                    return True
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level > 0:
+                base_parts = rel_parts[: len(rel_parts) - (node.level - 1)]
+                mod = ".".join([*base_parts, mod]) if mod else ".".join(base_parts)
+            if mod == target_mod or mod.startswith(target_mod + "."):
+                return True
+            if mod == target_parent and any(
+                alias.name == target_stem for alias in node.names
+            ):
+                return True
+    return False
+
+
+def analyze_blast_impact(repo_root: Path, target_file: str) -> dict[str, Any]:
+    """Find project modules and test files that import or reference target_file."""
+    p = Path(target_file)
+    target_rel = (
+        p.resolve().relative_to(repo_root.resolve()).as_posix()
+        if p.is_absolute()
+        else target_file.replace("\\", "/").lstrip("./")
+    )
+    target_mod = _module_name_for_rel(target_rel)
+    target_parent = target_mod.rpartition(".")[0]
+    target_stem = Path(target_rel).stem
+
+    dependents: list[str] = []
+    targeted_tests: list[str] = []
+    for rel in build_fallback_repo_map(repo_root, max_files=1000):
+        if not rel.endswith(".py") or rel == target_rel:
+            continue
+        try:
+            tree = ast.parse(
+                (repo_root / rel).read_text(encoding="utf-8", errors="replace")
+            )
+        except SyntaxError:
+            continue
+        if _file_references_target(tree, rel, target_mod, target_parent, target_stem):
+            if rel.startswith("tests/") or Path(rel).name.startswith("test_"):
+                targeted_tests.append(rel)
+            else:
+                dependents.append(rel)
+
+    return {
+        "target": target_rel,
+        "dependents": sorted(dependents),
+        "targeted_tests": sorted(targeted_tests),
+    }

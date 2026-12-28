@@ -11,6 +11,7 @@ from typing import Any
 from pilot.agents import (
     _normalize_rel_path,
     _path_allowed,
+    load_company_roster,
     load_roster,
     resolve_specialist_name,
 )
@@ -243,9 +244,15 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                     "Default agent 'main' cannot modify tests/; use 'tester' (Sara/Sam).",
                 )
 
+    company = load_company_roster()
     roster = load_roster()
-    if agent_name in roster:
+    write_paths: list[str] | None = None
+    if raw_agent in company and "write_paths" in company[raw_agent]:
+        write_paths = list(company[raw_agent].get("write_paths", []))
+    elif agent_name in roster:
         write_paths = list(roster[agent_name].get("write_paths", []))
+
+    if write_paths is not None:
         if not write_paths:
             return False, f"Agent '{agent_name}' is read-only on project files."
         if not all(

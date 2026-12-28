@@ -10,7 +10,12 @@ from typing import Any
 
 from pilot.adapters import get_adapter
 from pilot.agents import build_handoff_brief, check_agent_guard
-from pilot.evals import fuzz_security_invariants, replay_events_eval, run_golden_bench
+from pilot.evals import (
+    fuzz_security_invariants,
+    replay_events_eval,
+    run_golden_bench,
+    run_mutation_eval,
+)
 from pilot.handlers import default_skill_dirs, emit
 from pilot.security import evaluate_hook_policy, run_post_tool_sensors
 from pilot.session import build_prompt_context
@@ -20,6 +25,11 @@ from pilot.storage import append_event, read_json
 
 
 def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
+    if getattr(args, "session_start", False):
+        sys.stdout.write(
+            json.dumps({"additionalContext": build_prompt_context(root, "")}) + "\n"
+        )
+        return 0
     raw = sys.stdin.read().strip()
     payload = json.loads(raw) if raw else {}
     if args.user_prompt or payload.get("hook_event_name") == "UserPromptSubmit":
@@ -138,6 +148,18 @@ def _handle_eval(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> in
             res["ok"],
             res,
             None if res["ok"] else "Benchmark failed",
+            as_json=as_json,
+        )
+        return 0 if res["ok"] else 1
+    if args.eval_command == "mutate":
+        res = run_mutation_eval(
+            root, target_rel=args.target, max_mutants=args.max_mutants
+        )
+        emit(
+            "eval",
+            res["ok"],
+            res,
+            None if res["ok"] else f"{res['survived']} mutant(s) survived",
             as_json=as_json,
         )
         return 0 if res["ok"] else 1

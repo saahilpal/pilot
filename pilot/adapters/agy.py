@@ -56,7 +56,9 @@ class AgyAdapter(AppAdapter):
                     {"command": f"{python_cmd} -m pilot.cli hook --app agy --post"}
                 ],
                 "SessionStart": [
-                    {"command": f"{python_cmd} -m pilot.cli status --json"}
+                    {
+                        "command": f"{python_cmd} -m pilot.cli hook --app agy --session-start"
+                    }
                 ],
             },
         }

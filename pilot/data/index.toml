@@ -79,7 +79,7 @@ when = "Gathering primary sources or hunting skills"
 write_paths = [".agent/notes/researcher/"]
 effort = "medium"
 internet = true
-skills = ["research", "skill-finder", "creative-ideation"]
+skills = ["research", "skill-finder", "find-skills", "creative-ideation"]
 
 [agents.reviewer]
 role = "Risky-handoff and docs consistency review"
@@ -146,6 +146,7 @@ role = "Domain Expert"
 job = "deep domain knowledge, builds domain skills"
 human_facing = false
 specialist = "researcher"
+write_paths = [".agent/notes/researcher/", "pilot/data/skills/domain/", ".agents/skills/"]
 
 [company.omar]
 role = "Solutions Architect"

@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import ast
+import copy
 import json
 import random
+import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from pilot.agents import _path_allowed
 from pilot.commands import parse_chat_command
-from pilot.security import evaluate_hook_policy, is_dangerous_command, is_secret_path
+from pilot.security import (
+    build_clean_env,
+    evaluate_hook_policy,
+    is_dangerous_command,
+    is_secret_path,
+)
 
 
 def replay_events_eval(project_root: Path, events_path: Path) -> dict[str, Any]:
@@ -139,4 +149,154 @@ def run_golden_bench() -> dict[str, Any]:
         "total": total,
         "pass_rate": round(passed / total, 3) if total else 0.0,
         "tasks": results,
+    }
+
+
+_MUTATION_TARGET_FUNCS = {
+    "evaluate_hook_policy",
+    "is_secret_path",
+    "is_dangerous_command",
+}
+
+
+def _is_empty_input_guard(stmt: ast.stmt) -> bool:
+    """Return True if stmt is `if not <name>: return ...`."""
+    if not isinstance(stmt, ast.If):
+        return False
+    test = stmt.test
+    return (
+        isinstance(test, ast.UnaryOp)
+        and isinstance(test.op, ast.Not)
+        and isinstance(test.operand, ast.Name)
+    )
+
+
+def _collect_bool_return_sites(tree: ast.AST) -> list[tuple[str, int, bool]]:
+    """Return (func_name, lineno, original_bool) for return False/True sites in source order."""
+    sites: list[tuple[str, int, bool]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name not in _MUTATION_TARGET_FUNCS:
+            continue
+        empty_guard_lines: set[int] = set()
+        for sub in ast.walk(node):
+            if _is_empty_input_guard(sub):
+                for child in ast.walk(sub):
+                    if isinstance(child, ast.Return):
+                        empty_guard_lines.add(child.lineno)
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Return) or sub.lineno in empty_guard_lines:
+                continue
+            val = sub.value
+            if isinstance(val, ast.Constant) and isinstance(val.value, bool):
+                sites.append((node.name, sub.lineno, val.value))
+            elif (
+                isinstance(val, ast.Tuple)
+                and val.elts
+                and isinstance(val.elts[0], ast.Constant)
+                and isinstance(val.elts[0].value, bool)
+            ):
+                sites.append((node.name, sub.lineno, val.elts[0].value))
+    sites.sort(key=lambda item: item[1])
+    return sites
+
+
+def _apply_bool_return_mutation(tree: ast.AST, target_lineno: int) -> ast.AST:
+    """Return a deep-copied AST with the bool return at target_lineno flipped."""
+    mutated = copy.deepcopy(tree)
+    for node in ast.walk(mutated):
+        if not isinstance(node, ast.FunctionDef) or node.name not in _MUTATION_TARGET_FUNCS:
+            continue
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Return) or sub.lineno != target_lineno:
+                continue
+            val = sub.value
+            if isinstance(val, ast.Constant) and isinstance(val.value, bool):
+                val.value = not val.value
+                return mutated
+            if (
+                isinstance(val, ast.Tuple)
+                and val.elts
+                and isinstance(val.elts[0], ast.Constant)
+                and isinstance(val.elts[0].value, bool)
+            ):
+                val.elts[0].value = not val.elts[0].value
+                return mutated
+    return mutated
+
+
+def run_mutation_eval(
+    repo_root: Path,
+    target_rel: str = "pilot/security.py",
+    max_mutants: int = 8,
+) -> dict[str, Any]:
+    """Run AST mutation testing on security policy code against security test suites."""
+    target_path = repo_root / target_rel
+    if not target_path.is_file():
+        raise FileNotFoundError(f"Mutation target not found: {target_path}")
+
+    tree = ast.parse(target_path.read_text(encoding="utf-8"))
+    all_sites = _collect_bool_return_sites(tree)[:max_mutants]
+
+    details: list[dict[str, Any]] = []
+    killed = 0
+    survived = 0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = Path(tmp)
+        ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+        shutil.copytree(repo_root / "pilot", tmp_root / "pilot", ignore=ignore)
+        shutil.copytree(repo_root / "tests", tmp_root / "tests", ignore=ignore)
+        if (repo_root / ".agent").is_dir():
+            (tmp_root / ".agent").mkdir(parents=True, exist_ok=True)
+            for fname in ("state.json", "decisions.json"):
+                src = repo_root / ".agent" / fname
+                if src.is_file():
+                    shutil.copy2(src, tmp_root / ".agent" / fname)
+
+        env = build_clean_env()
+        env["PYTHONPATH"] = str(tmp_root)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        mut_target = tmp_root / target_rel
+
+        for func_name, lineno, orig_val in all_sites:
+            mutated_tree = _apply_bool_return_mutation(tree, lineno)
+            mut_target.write_text(ast.unparse(mutated_tree) + "\n", encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "tests/test_security_and_verifier.py",
+                    "tests/test_v10_redteam_fixes.py",
+                    "tests/test_v18_security_coverage.py",
+                ],
+                cwd=str(tmp_root),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            is_killed = proc.returncode != 0
+            if is_killed:
+                killed += 1
+            else:
+                survived += 1
+            details.append(
+                {
+                    "function": func_name,
+                    "line": lineno,
+                    "mutated": f"{orig_val} -> {not orig_val}",
+                    "killed": is_killed,
+                }
+            )
+
+    total = killed + survived
+    return {
+        "ok": total > 0 and survived == 0,
+        "target": target_rel,
+        "total_mutants": total,
+        "killed": killed,
+        "survived": survived,
+        "mutation_score": round(killed / total, 3) if total else 0.0,
+        "details": details,
     }

@@ -198,3 +198,55 @@ def replay_relevant_episodes(
 
     scored.sort(key=lambda row: (row[0], row[1], row[2]), reverse=True)
     return [row[3] for row in scored[:limit]]
+
+
+_UNSAFE_PROMOTION_PHRASES = (
+    "write_paths",
+    "bypass",
+    "disable",
+    "--no-verify",
+)
+
+
+def promote_recent_failure_episode(
+    agent_dir: Path,
+    *,
+    files: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """Append a verified=True resolution episode if a recent unverified failure exists."""
+    ep_path = agent_dir / "memory" / "episodes.jsonl"
+    if not ep_path.is_file():
+        return None
+
+    last_unverified: dict[str, Any] | None = None
+    for line in ep_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            ep = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ep.get("verified") is False:
+            last_unverified = ep
+        elif ep.get("verified") is True:
+            last_unverified = None
+
+    if last_unverified is None:
+        return None
+
+    episode_text = " ".join(
+        str(last_unverified.get(k) or "")
+        for k in ("task", "error_signature", "root_cause", "fix_summary")
+    ).lower()
+    if any(phrase in episode_text for phrase in _UNSAFE_PROMOTION_PHRASES):
+        return None
+
+    return record_episode(
+        agent_dir,
+        task=str(last_unverified.get("task") or "verify"),
+        error_signature=str(last_unverified.get("error_signature") or ""),
+        root_cause=str(last_unverified.get("root_cause") or "verification failed"),
+        fix_summary="resolved and verified by run_verifier",
+        verified=True,
+        files=list(files or []),
+    )

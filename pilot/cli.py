@@ -114,6 +114,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hook.add_argument("--app", required=True)
     p_hook.add_argument("--post", action="store_true")
     p_hook.add_argument("--user-prompt", action="store_true")
+    p_hook.add_argument("--session-start", action="store_true")
 
     p_setup = sub.add_parser("setup", help="Sara onboarding setup")
     p_setup.add_argument("--accept", action="store_true")
@@ -232,6 +233,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_eval_fuzz.add_argument("--iterations", type=int, default=200)
     p_eval_fuzz.add_argument("--json", action="store_true")
     eval_sub.add_parser("bench").add_argument("--json", action="store_true")
+    p_eval_mut = eval_sub.add_parser("mutate")
+    p_eval_mut.add_argument("--target", default="pilot/security.py")
+    p_eval_mut.add_argument("--max-mutants", type=int, default=8)
+    p_eval_mut.add_argument("--json", action="store_true")
 
     p_wt = sub.add_parser("worktree", help="Manage isolated git worktree sandboxes")
     wt_sub = p_wt.add_subparsers(dest="wt_command", required=True)
@@ -241,6 +246,10 @@ def _build_parser() -> argparse.ArgumentParser:
         p_w.add_argument("--json", action="store_true")
 
     sub.add_parser("diff-preview", help="Show intent-clustered diff summary").add_argument("--json", action="store_true")
+
+    p_impact = sub.add_parser("impact", help="Analyze AST reverse-impact blast radius for a file")
+    p_impact.add_argument("file")
+    p_impact.add_argument("--json", action="store_true")
 
     p_compact = sub.add_parser("compact", help="Compact events.jsonl and episodes.jsonl logs")
     p_compact.add_argument("--keep", type=int, default=50)

@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from pilot.git_ops import list_changed_source_files
+from pilot.memory import promote_recent_failure_episode, record_episode
 from pilot.security import build_clean_env
 from pilot.slop import scan_ai_slop
 from pilot.storage import (
@@ -103,6 +105,32 @@ def run_verifier(
                 feat["status"] = new_status
         write_json_atomic(agent_dir / "features.json", fdata)
         regenerate_views(agent_dir)
+
+    if agent_dir.is_dir():
+        changed_files = list_changed_source_files(repo_root)
+        if not all_ok:
+            sig_parts = [
+                (r["stderr"] or r["stdout"] or r["command"]).strip()[-300:]
+                for r in results
+                if not r["ok"]
+            ]
+            if slop_findings:
+                sig_parts.extend(
+                    f"{f.get('file')}:{f.get('line')} {f.get('kind')}"
+                    for f in slop_findings[:5]
+                )
+            record_episode(
+                agent_dir,
+                task="verify",
+                error_signature=" | ".join(p for p in sig_parts if p)[:500]
+                or "verification failed",
+                root_cause="verification failed",
+                fix_summary="pending",
+                verified=False,
+                files=changed_files,
+            )
+        else:
+            promote_recent_failure_episode(agent_dir, files=changed_files)
 
     return {
         "ok": all_ok,
