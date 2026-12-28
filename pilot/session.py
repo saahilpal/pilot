@@ -99,6 +99,65 @@ def record_setup_choice(
     return state
 
 
+def auto_detect_repo_profile(repo_root: Path) -> dict[str, Any]:
+    """Detect repo type, primary stack, and suggested verify command without editing source."""
+    has_pyproject = (repo_root / "pyproject.toml").is_file() or (
+        repo_root / "setup.py"
+    ).is_file()
+    has_pkg_json = (repo_root / "package.json").is_file()
+    has_cargo = (repo_root / "Cargo.toml").is_file()
+    has_gomod = (repo_root / "go.mod").is_file()
+
+    stack = "unknown"
+    suggested_verify = ""
+    if has_pyproject:
+        stack = "python"
+        suggested_verify = (
+            "python3 -m unittest discover -s tests -v"
+            if (repo_root / "tests").is_dir()
+            else "pytest"
+        )
+    elif has_pkg_json:
+        stack = "node"
+        suggested_verify = "npm test"
+    elif has_cargo:
+        stack = "rust"
+        suggested_verify = "cargo test"
+    elif has_gomod:
+        stack = "go"
+        suggested_verify = "go test ./..."
+
+    non_meta = [
+        p
+        for p in repo_root.iterdir()
+        if p.name not in {".git", ".agent", ".synap", ".claude", ".codex", ".agents"}
+    ]
+    repo_type = "existing" if (non_meta or stack != "unknown") else "new"
+    return {
+        "repo_type": repo_type,
+        "stack": stack,
+        "suggested_verify": suggested_verify,
+    }
+
+
+def setup_auto(repo_root: Path, *, use_case: str | None = None) -> dict[str, Any]:
+    """Zero-friction Sara setup: auto-detect stack/repo_type and persist defaults."""
+    profile = auto_detect_repo_profile(repo_root)
+    agent_dir = repo_root / ".agent"
+    with project_lock(agent_dir):
+        state = read_json(agent_dir / "state.json", {})
+        state["setup_done"] = True
+        state["setup_declined"] = False
+        state["repo_type"] = profile["repo_type"]
+        state["detected_stack"] = profile["stack"]
+        if use_case:
+            state["use_case"] = use_case
+        if profile["suggested_verify"] and not state.get("verify_commands"):
+            state["verify_commands"] = [profile["suggested_verify"]]
+        write_json_atomic(agent_dir / "state.json", state)
+    return {**state, "profile": profile}
+
+
 def session_end(repo_root: Path, summary: str) -> Path:
     """Append a timestamped summary entry to .agent/progress.md and return its path."""
     progress_path = repo_root / ".agent" / "progress.md"

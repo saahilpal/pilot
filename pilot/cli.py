@@ -35,7 +35,7 @@ from pilot.memory import (
     write_memory,
 )
 from pilot.security import evaluate_hook_policy, run_post_tool_sensors
-from pilot.session import record_setup_choice, session_end, session_start
+from pilot.session import record_setup_choice, session_end, session_start, setup_auto
 from pilot.skills import (
     find_skills,
     install_skill_with_history,
@@ -68,6 +68,7 @@ def _emit(
     error: str | None = None,
     *,
     as_json: bool = True,
+    next_action: str | None = None,
 ) -> None:
     if as_json:
         print(json.dumps({"ok": ok, "command": command, "data": data, "error": error}))
@@ -76,6 +77,7 @@ def _emit(
     print(f"[pilot {command}] {status_label}")
     if error:
         print(f"  error: {error}")
+        print("  fix_hint: Run `pilot doctor` or `pilot rules-report` to inspect blockers.")
     if isinstance(data, dict):
         for k, v in data.items():
             if isinstance(v, (dict, list)):
@@ -84,6 +86,8 @@ def _emit(
                 print(f"  {k}: {v}")
     elif data is not None:
         print(f"  {data}")
+    if next_action:
+        print(f"  next_action: {next_action}")
 
 
 def _default_skill_dirs(root: Path) -> list[Path]:
@@ -240,9 +244,10 @@ def main(argv: list[str] | None = None) -> int:
     p_rules = sub.add_parser("rules-report")
     p_rules.add_argument("--json", action="store_true")
 
-    p_inst = sub.add_parser("install")
+    p_inst = sub.add_parser("install", help="Install native hooks and configs for host apps")
     p_inst.add_argument("--app", action="append", dest="apps")
     p_inst.add_argument("--no-global", action="store_true")
+    p_inst.add_argument("--fallback-generic", action="store_true")
     p_inst.add_argument("--json", action="store_true")
 
     p_cmd = sub.add_parser("cmd")
@@ -260,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
     p_setup = sub.add_parser("setup", help="Sara onboarding setup")
     p_setup.add_argument("--accept", action="store_true")
     p_setup.add_argument("--decline", action="store_true")
+    p_setup.add_argument("--auto", action="store_true")
+    p_setup.add_argument("--use-case", choices=["existing-repo", "new-repo", "security-audit", "quick-fix"], default=None)
     p_setup.add_argument("--repo-type", choices=["existing", "new"], default=None)
     p_setup.add_argument("--context", choices=["a", "b", "c"], default=None)
     p_setup.add_argument("--json", action="store_true")
@@ -416,7 +423,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             state = read_json(agent_dir / "state.json", {})
             ckpt = read_latest_checkpoint(agent_dir)
-            _emit("status", True, {"state": state, "checkpoint": ckpt, "detected_apps": detect_apps(project_root=root), "python_cmd": detect_python_command(), "node": detect_node()}, as_json=as_json)
+            phase_hint = ckpt.get("next_action") if isinstance(ckpt, dict) else "Run `pilot doctor` or `pilot setup --auto`"
+            _emit(
+                "status",
+                True,
+                {"state": state, "checkpoint": ckpt, "detected_apps": detect_apps(project_root=root), "python_cmd": detect_python_command(), "node": detect_node()},
+                as_json=as_json,
+                next_action=str(phase_hint or "Run `pilot doctor`"),
+            )
             return 0
 
         if args.command == "doctor":
@@ -462,11 +476,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "install":
             apps = args.apps or detect_apps(project_root=root)
+            if not apps and args.fallback_generic:
+                apps = ["generic"]
             gdir = None if args.no_global else (Path.home() / ".agent")
             res = install_apps(root, apps, global_dir=gdir)
             if not apps:
-                res["warning"] = "No supported host apps detected; use --app to target claude, codex, or agy."
-            _emit("install", True, res, as_json=as_json)
+                res["warning"] = "No supported host apps detected; use --app or --fallback-generic."
+            _emit(
+                "install",
+                True,
+                res,
+                as_json=as_json,
+                next_action="Run `pilot doctor` and `pilot setup --auto`",
+            )
             return 0
 
         if args.command == "cmd":
@@ -479,6 +501,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "setup":
+            if args.auto:
+                state = setup_auto(root, use_case=args.use_case)
+                _emit("setup", True, state, as_json=as_json, next_action="Run `pilot status` or `pilot doctor`")
+                return 0
             if args.accept:
                 state = record_setup_choice(
                     root,

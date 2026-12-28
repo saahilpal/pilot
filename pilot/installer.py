@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shlex
 import shutil
@@ -64,7 +65,9 @@ def init_global_layout(global_dir: Path | None = None) -> Path:
 
 
 def _quote_cmd(parts: list[str]) -> str:
-    """Format a Python command list safely for shell execution."""
+    """Format a Python command list safely for POSIX or Windows shell execution."""
+    if os.name == "nt":
+        return " ".join(f'"{p}"' if (" " in p or "\t" in p) else p for p in parts)
     return " ".join(shlex.quote(p) if " " in p else p for p in parts)
 
 
@@ -147,7 +150,8 @@ def install_apps(
                     recorded[target_str] = {"path": target_str, "existed": False, "backup": None}
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            target_path.write_text(content, encoding="utf-8")
+            with target_path.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content)
             app_bytes += len(content.encode("utf-8"))
         size_report[app] = app_bytes
 

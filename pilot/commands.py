@@ -220,6 +220,12 @@ def _cmd_help(root: Path) -> dict[str, Any]:
         "chat_commands": list(PILOT_CHAT_COMMANDS),
         "legacy_aliases": list(SLASH_COMMANDS),
         "company_roles": sorted(load_company_roster().keys()),
+        "use_cases": {
+            "existing-repo": "pilot setup --auto (detects stack & baseline tests without editing source)",
+            "new-repo": "pilot kickoff topics -> 4 docs -> human approval -> Build",
+            "security-audit": "/pilot red (Mike red-team + quarantine + doctor checks)",
+            "quick-fix": "Theo + Quinn small-scope flow (failing test first, then fix)",
+        },
     }
 
 
