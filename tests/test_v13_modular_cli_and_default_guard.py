@@ -95,6 +95,19 @@ class TestV13ModularCliAndDefaultGuard(unittest.TestCase):
             line_count, 450, f"pilot/cli.py has {line_count} lines (must be < 450)"
         )
 
+    def test_handlers_and_cli_handlers_under_250_lines(self) -> None:
+        pilot_dir = Path(__file__).resolve().parent.parent / "pilot"
+        handlers_dir = pilot_dir / "handlers"
+        targets = sorted(handlers_dir.glob("*.py")) + [pilot_dir / "cli_handlers.py"]
+        self.assertTrue(handlers_dir.is_dir(), "pilot/handlers/ directory missing")
+        for path in targets:
+            line_count = len(path.read_text(encoding="utf-8").splitlines())
+            self.assertLess(
+                line_count,
+                250,
+                f"{path.name} has {line_count} lines (must be < 250)",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

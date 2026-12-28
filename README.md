@@ -50,6 +50,28 @@ pilot setup --auto
 
 ---
 
+## 30-Second Demo
+
+Run a quick check of initialization, guardrails, skill quarantine, and verification:
+
+```bash
+# 1. Initialize Pilot state with generic host fallback
+pilot init --fallback-generic
+
+# 2. Test-gaming hook blocks non-tester edits to tests/ (exit 2)
+echo '{"tool_name":"Edit","tool_input":{"file_path":"tests/test_core.py"},"agent":"builder"}' | pilot hook --app claude
+# -> exit 2 (blocked: only tester/quinn may edit tests/)
+
+# 3. Skill quarantine blocks bundled node_modules/
+pilot skills scan ./untrusted-skill --json
+# -> blocked (node_modules detected)
+
+# 4. Run full verification gate (tests, .state.seal.json, AST slop scan)
+pilot verify
+```
+
+---
+
 ## Architecture
 
 ```mermaid
