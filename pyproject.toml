@@ -16,3 +16,6 @@ pilot = "pilot.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["pilot*"]
+
+[tool.setuptools.package-data]
+pilot = ["data/*.json", "data/*.toml", "data/skills/**/*.md"]

@@ -35,17 +35,25 @@ Most AI coding agents fail in predictable ways: they jump straight into editing 
 ## Quick Start
 
 ```bash
-# 1. Install CLI (pipx recommended on macOS/Homebrew; pip install -e . in a venv)
-pipx install -e .
+pipx install git+https://github.com/saahilpal/pilot.git && pilot init
+```
 
-# 2. Install hooks, slash commands & skills for your host app (Claude Code, Codex, agy, or generic)
-pilot install
+Or with `uv`:
 
-# 3. Verify environment, hook health, and seal integrity
+```bash
+uv tool install git+https://github.com/saahilpal/pilot.git && pilot init
+```
+
+Then verify environment, hook health, and seal integrity:
+
+```bash
 pilot doctor
+```
 
-# 4. Auto-detect stack & baseline tests without touching source
-pilot setup --auto
+For local development from a cloned repo:
+
+```bash
+pipx install -e . && pilot init
 ```
 
 ---
