@@ -122,6 +122,9 @@ def verify_state_integrity(agent_dir: Path) -> tuple[bool, list[str]]:
     """Verify sealed state files against .state.seal.json. Returns (ok, errors)."""
     seal_path = agent_dir / _SEAL_FILENAME
     if not seal_path.exists():
+        state = read_json(agent_dir / "state.json", {})
+        if isinstance(state, dict) and state.get("seal_required"):
+            return False, ["Missing .state.seal.json (fail-closed)."]
         return True, []
     try:
         seal_data = read_json(seal_path, {})

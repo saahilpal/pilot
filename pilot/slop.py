@@ -166,9 +166,13 @@ def remove_ai_slop_in_file(path: Path) -> dict[str, Any]:
         unused = {ln: name for name, ln in _unused_imports_py(tree, path)}
         new_lines: list[str] = []
         for idx, line in enumerate(lines, start=1):
-            if idx in unused and re.match(rf"^\s*import\s+{re.escape(unused[idx])}\s*$", line):
-                removed_imports.append(unused[idx])
-                continue
+            if idx in unused:
+                uname = re.escape(unused[idx])
+                if re.match(rf"^\s*import\s+{uname}\s*$", line) or re.match(
+                    rf"^\s*from\s+\S+\s+import\s+{uname}\s*$", line
+                ):
+                    removed_imports.append(unused[idx])
+                    continue
             new_lines.append(line.rstrip())
         lines = new_lines
     else:

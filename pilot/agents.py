@@ -34,6 +34,18 @@ def load_company_roster(index_path: Path | None = None) -> dict[str, dict[str, A
     return data.get("company", {})
 
 
+def resolve_specialist_name(agent_name: str, index_path: Path | None = None) -> str:
+    """Resolve a company role name (e.g. 'nina') to its specialist key ('backend')."""
+    low = agent_name.strip().lower()
+    agents = load_roster(index_path)
+    if low in agents:
+        return low
+    company = load_company_roster(index_path)
+    if low in company:
+        return str(company[low].get("specialist") or low).lower()
+    return low
+
+
 def get_specialist(name: str, index_path: Path | None = None) -> dict[str, Any]:
     """Lazy-load a single specialist definition by name."""
     roster = load_roster(index_path)

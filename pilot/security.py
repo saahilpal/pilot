@@ -8,7 +8,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pilot.agents import _normalize_rel_path, _path_allowed, load_roster
+from pilot.agents import (
+    _normalize_rel_path,
+    _path_allowed,
+    load_roster,
+    resolve_specialist_name,
+)
 from pilot.storage import read_json
 
 _SECRET_ENV_RE = re.compile(
@@ -35,13 +40,19 @@ _KEEP_ENV_PREFIXES = (
 )
 
 _SECRET_PATH_PARTS = (
-    ".env",
     "id_rsa",
     "id_ed25519",
     ".pem",
     ".key",
     ".aws/credentials",
     ".ssh/",
+)
+_ENV_FILE_RE = re.compile(r"(?:^|/)\.env(?:\.[^/]+)?$")
+_SHELL_SECRET_RE = re.compile(
+    r"(?:^|[\s/\"'])\.env(?:\.(?!example\b)[a-zA-Z0-9_.-]+)?(?=$|[\s\"'])"
+)
+_SHELL_WRITE_RE = re.compile(
+    r"(?:>|>>|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\bpython\d*\b)"
 )
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),
@@ -81,6 +92,8 @@ def is_secret_path(path_str: str) -> bool:
     norm = path_str.replace("\\", "/").lower()
     if norm.endswith(".env.example"):
         return False
+    if _ENV_FILE_RE.search(norm):
+        return True
     return any(part in norm for part in _SECRET_PATH_PARTS)
 
 
@@ -107,21 +120,45 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     """Evaluate a normalized HookEvent. Returns (allowed, reason)."""
     command = str(event.get("command") or "")
     target_paths = [str(p) for p in event.get("target_paths") or []]
-    agent_name = str(event.get("agent_name") or "").lower()
+    raw_agent = str(event.get("agent_name") or "").lower()
+    agent_name = resolve_specialist_name(raw_agent) if raw_agent else ""
     is_write = bool(event.get("is_write", False))
 
     if command:
         if is_dangerous_command(command):
             return False, "Blocked dangerous command by policy deny-list."
-        if agent_name != "user" and (
+        if raw_agent != "user" and (
             ("pilot" in command and "approve" in command)
             or ("pilot" in command and "--signoff" in command)
+            or "--user-prompt" in command
+            or "UserPromptSubmit" in command
             or "record_user_approval" in command
         ):
             return (
                 False,
-                "Agents cannot run pilot approve, --signoff, or record_user_approval; only the user can approve.",
+                "Agents cannot run pilot approve, --signoff, --user-prompt, or record_user_approval; only the user can approve.",
             )
+        if raw_agent != "user":
+            if raw_agent != "mike" and ".agent/vault" in command.replace("\\", "/"):
+                return False, "Only 'mike' may access .agent/vault via shell command."
+            if _SHELL_SECRET_RE.search(command) or any(
+                part in command.lower() for part in _SECRET_PATH_PARTS
+            ):
+                return False, "Blocked shell access to secret path."
+            if _SHELL_WRITE_RE.search(command):
+                if any(Path(sf).name in command for sf in _PROTECTED_STATE_FILES):
+                    return (
+                        False,
+                        "Blocked shell modification of protected .agent state file.",
+                    )
+                if agent_name in (
+                    "backend",
+                    "frontend",
+                    "debugger",
+                    "refactor",
+                    "ai_ml",
+                ) and "tests/" in command.replace("\\", "/"):
+                    return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
 
     for p in target_paths:
         if is_secret_path(p):
@@ -132,7 +169,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             return False, f"Policy/prompt files are locked: {p}"
 
     if not is_write:
-        if agent_name not in ("mike", "user"):
+        if raw_agent not in ("mike", "user"):
             for p in target_paths:
                 norm = p.replace("\\", "/")
                 if "/.agent/vault/" in f"/{norm}" or norm.startswith(".agent/vault/"):
@@ -142,15 +179,17 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     if not target_paths:
         return False, "Write tool event has empty target_paths (fail-closed)."
 
-    if agent_name != "user":
+    if raw_agent != "user":
         for p in target_paths:
             norm = p.replace("\\", "/")
             if any(norm == s or norm.endswith(f"/{s}") for s in _PROTECTED_STATE_FILES):
                 return False, f"Agents cannot directly write protected state file: {p}"
-            if agent_name != "mike" and (
+            if raw_agent != "mike" and (
                 "/.agent/vault/" in f"/{norm}" or norm.startswith(".agent/vault/")
             ):
                 return False, f"Only 'mike' may access vault path: {p}"
+            if any(norm == h or norm.endswith(f"/{h}") for h in _HOOK_CONFIG_PATHS):
+                return False, f"Agents cannot modify host hook config: {p}"
 
     roster = load_roster()
     if agent_name in roster:
@@ -199,10 +238,11 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 False,
                 "Single-writer lock required in Build; run 'pilot writer acquire <agent>' first.",
             )
-        if agent_name and agent_name != owner:
+        owner_resolved = resolve_specialist_name(str(owner))
+        if raw_agent != owner and agent_name != owner_resolved:
             return (
                 False,
-                f"Single-writer lock held by '{owner}'; '{agent_name}' cannot write source.",
+                f"Single-writer lock held by '{owner}'; '{raw_agent}' cannot write source.",
             )
 
     # Blast-radius check when active handoff scopes target files

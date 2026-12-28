@@ -10,11 +10,15 @@ _WRITE_TOOLS = frozenset(
     {
         "write_file",
         "edit_file",
+        "delete_file",
+        "move_file",
         "replace_file_content",
         "multi_replace_file_content",
         "Write",
         "Edit",
         "MultiEdit",
+        "NotebookEdit",
+        "notebook_edit",
         "apply_patch",
     }
 )
