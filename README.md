@@ -113,13 +113,15 @@ Only **Maya** (Product Manager) and **Sam** (Engineering Manager) talk to the hu
 
 ## Core CLI Reference
 
+- `pilot init --yes` — Non-interactive hook install and auto setup with default use case & profile
 - `pilot status` / `pilot doctor` — Project phase, checkpoint, host enforcement, and seal health
 - `pilot setup --auto` — Zero-friction repo & stack detection (`python`, `node`, `rust`, `go`)
 - `pilot worktree create|merge|drop <name>` — Isolated `git worktree` sandboxes with hooks disabled
 - `pilot diff-preview` — Intent-clustered change summary (`Core`, `Tests`, `Docs`, `Config`)
+- `pilot impact <file>` — AST reverse-impact blast-radius analysis
 - `pilot verify` — Runs tests, `.state.seal.json` check, and project-wide AI slop gate
-- `pilot eval replay|fuzz|bench` — Deterministic trajectory replay, 500-iter security fuzzer, and golden benchmark
-- `pilot skills find|screen|scan|install|rollback|switch` — IDF progressive skill discovery & quarantine scanner
+- `pilot eval replay|fuzz|bench|mutate` — Deterministic trajectory replay, 500-iter security fuzzer, golden benchmark, and security mutation eval
+- `pilot skills find|screen|scan|install|rollback|switch|catalog` — IDF progressive skill discovery, quarantine scanner, and skill catalog
 
 ---
 
