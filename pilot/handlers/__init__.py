@@ -10,6 +10,7 @@ from typing import Any
 
 from pilot.checkpoint import write_checkpoint
 from pilot.installer import detect_apps, detect_node, detect_python_command
+from pilot.sandbox import detect_sandbox_backend
 from pilot.storage import read_json, verify_event_chain, verify_state_integrity
 from pilot.synapse import detect_synapse
 
@@ -99,6 +100,7 @@ def run_doctor(root: Path) -> dict[str, Any]:
         "git_ok": shutil.which("git") is not None,
         "node_ok": detect_node(),
         "synap_ok": detect_synapse(),
+        "sandbox_backend": detect_sandbox_backend(),
         "seal_ok": seal_ok,
         "seal_errors": seal_errors,
         "event_chain_ok": chain_ok,

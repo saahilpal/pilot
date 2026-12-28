@@ -7,8 +7,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from pilot.memory import replay_relevant_episodes
 from pilot.security import build_clean_env
 from pilot.storage import project_lock, read_json, seal_state_files, write_json_atomic
+from pilot.synapse import build_ranked_repo_map
 
 
 def _read_git_log(repo_root: Path, max_count: int = 5) -> list[str]:
@@ -140,24 +142,63 @@ def auto_detect_repo_profile(repo_root: Path) -> dict[str, Any]:
     }
 
 
-def setup_auto(repo_root: Path, *, use_case: str | None = None) -> dict[str, Any]:
+def setup_auto(
+    repo_root: Path,
+    *,
+    use_case: str | None = None,
+    profile: str = "core",
+) -> dict[str, Any]:
     """Zero-friction Sara setup: auto-detect stack/repo_type and persist defaults."""
-    profile = auto_detect_repo_profile(repo_root)
+    detected_profile = auto_detect_repo_profile(repo_root)
     agent_dir = repo_root / ".agent"
     with project_lock(agent_dir):
         state = read_json(agent_dir / "state.json", {})
         state["setup_done"] = True
         state["setup_declined"] = False
-        state["repo_type"] = profile["repo_type"]
-        state["detected_stack"] = profile["stack"]
+        state["repo_type"] = detected_profile["repo_type"]
+        state["detected_stack"] = detected_profile["stack"]
         state["seal_required"] = True
+        state["profile"] = profile
         if use_case:
             state["use_case"] = use_case
-        if profile["suggested_verify"] and not state.get("verify_commands"):
-            state["verify_commands"] = [profile["suggested_verify"]]
+        if detected_profile["suggested_verify"] and not state.get("verify_commands"):
+            state["verify_commands"] = [detected_profile["suggested_verify"]]
         write_json_atomic(agent_dir / "state.json", state)
         seal_state_files(agent_dir)
-    return {**state, "profile": profile}
+    return {**state, "repo_profile": detected_profile}
+
+
+def build_prompt_context(
+    project_root: Path,
+    prompt_text: str,
+    max_bytes: int = 2048,
+) -> str:
+    """Build a compact (<2 KB) prompt context with phase, writer, episodes, and repo map."""
+    agent_dir = project_root / ".agent"
+    state = read_json(agent_dir / "state.json", {})
+    phase = state.get("phase") or "unknown"
+    writer = state.get("single_writer_owner") or "none"
+
+    parts = [f"Phase: {phase} | Writer: {writer}"]
+
+    episodes = replay_relevant_episodes(agent_dir, prompt_text, limit=2)
+    if episodes:
+        ep_lines = ["Relevant episodes:"]
+        for ep in episodes:
+            task = str(ep.get("task", ""))[:80]
+            fix = str(ep.get("fix_summary") or ep.get("fix") or "")[:80]
+            ep_lines.append(f"- {task}: {fix}")
+        parts.append("\n".join(ep_lines))
+
+    repo_map = build_ranked_repo_map(project_root, max_bytes=1024).strip()
+    if repo_map:
+        parts.append(f"Repo map:\n{repo_map}")
+
+    ctx = "\n".join(parts)
+    encoded = ctx.encode("utf-8")
+    if len(encoded) > max_bytes:
+        ctx = encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+    return ctx
 
 
 def session_end(repo_root: Path, summary: str) -> Path:

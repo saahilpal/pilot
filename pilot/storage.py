@@ -194,24 +194,25 @@ def append_event(agent_dir: Path, run_id: str, event_type: str, details: dict[st
     """Append a hash-chained structured JSONL event with secrets and forbidden keys stripped."""
     log_path = agent_dir / "runs" / run_id / "events.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    prev_sha = "0" * 64
-    if log_path.is_file():
-        lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-        if lines:
-            try:
-                last = json.loads(lines[-1])
-                prev_sha = str(last.get("entry_sha256") or prev_sha)
-            except json.JSONDecodeError:
-                pass
-    core = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "event": event_type,
-        "details": _scrub_value(details),
-        "prev_sha256": prev_sha,
-    }
-    record = {**core, "entry_sha256": _entry_digest(core)}
-    with log_path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+    with FileLock(log_path.with_suffix(".lock")):
+        prev_sha = "0" * 64
+        if log_path.is_file():
+            lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+            if lines:
+                try:
+                    last = json.loads(lines[-1])
+                    prev_sha = str(last.get("entry_sha256") or prev_sha)
+                except json.JSONDecodeError:
+                    pass
+        core = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "event": event_type,
+            "details": _scrub_value(details),
+            "prev_sha256": prev_sha,
+        }
+        record = {**core, "entry_sha256": _entry_digest(core)}
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
     return log_path
 
 

@@ -12,6 +12,7 @@ from pilot.agents import build_handoff_brief, check_agent_guard
 from pilot.evals import fuzz_security_invariants, replay_events_eval, run_golden_bench
 from pilot.handlers import default_skill_dirs, emit
 from pilot.security import evaluate_hook_policy, run_post_tool_sensors
+from pilot.session import build_prompt_context
 from pilot.slop import remove_ai_slop_in_file, scan_ai_slop
 from pilot.state_machine import REQUIRED_DOCS, record_user_approval
 from pilot.storage import append_event, read_json
@@ -52,6 +53,19 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
                 append_event(
                     agent_dir, run_id, "user_prompt:approve", {"docs": approved}
                 )
+        ctx = build_prompt_context(root, str(payload.get("prompt") or ""))
+        if ctx:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit",
+                            "additionalContext": ctx,
+                        }
+                    }
+                )
+                + "\n"
+            )
         return 0
     event = get_adapter(args.app).normalize_hook(payload)
     run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")

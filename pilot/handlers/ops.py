@@ -14,6 +14,7 @@ from pilot.git_ops import (
 )
 from pilot.handlers import auto_checkpoint, emit
 from pilot.installer import detect_apps, install_apps
+from pilot.sandbox import handle_sandbox_command
 from pilot.session import record_setup_choice, session_end, session_start, setup_auto
 from pilot.state_machine import start_new_cycle
 from pilot.storage import compact_jsonl, project_lock, read_json, write_json_atomic
@@ -137,7 +138,11 @@ def dispatch_ops_command(
             no_global=args.no_global,
             fallback_generic=args.fallback_generic,
         )
-        setup_state = setup_auto(root, use_case=getattr(args, "use_case", None))
+        setup_state = setup_auto(
+            root,
+            use_case=getattr(args, "use_case", None),
+            profile=getattr(args, "profile", "core"),
+        )
         emit(
             "init",
             True,
@@ -146,6 +151,12 @@ def dispatch_ops_command(
             next_action="Run `pilot doctor` or `pilot status`",
         )
         return 0
+    if cmd == "sandbox":
+        return handle_sandbox_command(
+            root, args.cmd, allow_network=bool(args.allow_network), as_json=as_json
+        )
+    if cmd == "sandbox":
+        return handle_sandbox_command(root, args.cmd, allow_network=bool(args.allow_network), as_json=as_json)
     if cmd == "setup":
         if args.auto:
             emit(

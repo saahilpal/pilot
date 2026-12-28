@@ -77,6 +77,7 @@ def _build_parser() -> argparse.ArgumentParser:
         p_inst.add_argument("--fallback-generic", action="store_true")
         if name == "init":
             p_inst.add_argument("--use-case", choices=["existing-repo", "new-repo", "security-audit", "quick-fix"], default=None)
+            p_inst.add_argument("--profile", choices=["core", "company"], default="core")
         p_inst.add_argument("--json", action="store_true")
 
     p_cmd = sub.add_parser("cmd")
@@ -260,6 +261,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_team_guard.add_argument("--action", required=True)
     p_team_guard.add_argument("--recent", default="")
     p_team_guard.add_argument("--json", action="store_true")
+
+    p_sandbox = sub.add_parser("sandbox", help="Run a command inside an OS sandbox")
+    p_sandbox.add_argument("--allow-network", action="store_true")
+    p_sandbox.add_argument("--json", action="store_true")
+    p_sandbox.add_argument("cmd", nargs=argparse.REMAINDER)
     return parser
 
 
