@@ -37,6 +37,7 @@ from pilot.memory import (
 from pilot.security import evaluate_hook_policy, run_post_tool_sensors
 from pilot.session import record_setup_choice, session_end, session_start
 from pilot.skills import (
+    find_skills,
     install_skill_with_history,
     rollback_skill,
     scan_skill_content,
@@ -322,6 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     p_skills_rb = skills_sub.add_parser("rollback")
     p_skills_rb.add_argument("name")
     p_skills_rb.add_argument("--json", action="store_true")
+    p_skills_find = skills_sub.add_parser("find")
+    p_skills_find.add_argument("--query", required=True)
+    p_skills_find.add_argument("--limit", type=int, default=3)
+    p_skills_find.add_argument("--json", action="store_true")
 
     p_kickoff = sub.add_parser("kickoff", help="Kickoff topics and decisions")
     kickoff_sub = p_kickoff.add_subparsers(dest="kickoff_command", required=True)
@@ -641,6 +646,10 @@ def main(argv: list[str] | None = None) -> int:
                     agent_dir / "skills.lock",
                 )
                 _emit("skills", True, entry, as_json=as_json)
+                return 0
+            if args.skills_command == "find":
+                matches = find_skills(args.query, _default_skill_dirs(root), limit=args.limit)
+                _emit("skills", True, {"matches": matches}, as_json=as_json)
                 return 0
 
         if args.command == "kickoff":

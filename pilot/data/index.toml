@@ -7,7 +7,7 @@ when = "Before major design or cross-module boundaries"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["codebase-design", "brainstorming"]
+skills = ["codebase-design", "brainstorming", "creative-ideation"]
 
 [agents.backend]
 role = "Server, CLI, and core logic implementation"
@@ -79,7 +79,7 @@ when = "Gathering primary sources or hunting skills"
 write_paths = [".agent/notes/researcher/"]
 effort = "medium"
 internet = true
-skills = ["research"]
+skills = ["research", "skill-finder", "creative-ideation"]
 
 [agents.reviewer]
 role = "Risky-handoff and docs consistency review"

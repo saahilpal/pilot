@@ -242,6 +242,17 @@ def check_agent_guard(
     return {"stuck": False, "options": [], "reason": ""}
 
 
+def parse_handoff_files(handoff_path: Path) -> list[str]:
+    """Extract scoped file paths from a 10-line handoff file's `files:` field."""
+    if not handoff_path.is_file():
+        return []
+    for line in handoff_path.read_text(encoding="utf-8").splitlines():
+        if line.lower().startswith("files:"):
+            raw = line.split(":", 1)[1]
+            return [item.strip() for item in raw.split(",") if item.strip()]
+    return []
+
+
 def record_review_outcome(agent_dir: Path, caught_real_issue: bool) -> dict[str, Any]:
     """Track how often reviewer handoffs catch a real problem to auto-tune review frequency."""
     with project_lock(agent_dir):

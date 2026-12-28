@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -364,26 +365,71 @@ def _resolve_skill_allowlist(agent_name: str, allowlist: list[str] | None) -> se
     return {str(s).strip() for s in spec.get("skills", []) if str(s).strip()}
 
 
+def _score_catalog_idf(
+    query_tokens: set[str], catalog: list[dict[str, Any]]
+) -> dict[str, float]:
+    """Compute IDF-weighted relevance scores for catalog entries (stdlib BM25-lite)."""
+    if not query_tokens or not catalog:
+        return {}
+    n_docs = len(catalog)
+    doc_tokens: dict[str, set[str]] = {}
+    df: dict[str, int] = {}
+    for entry in catalog:
+        parts = [entry["name"], entry["description"], *entry.get("tags", [])]
+        toks = _tokenize(" ".join(parts))
+        doc_tokens[entry["name"]] = toks
+        for tok in toks & query_tokens:
+            df[tok] = df.get(tok, 0) + 1
+
+    scores: dict[str, float] = {}
+    for name, toks in doc_tokens.items():
+        score = 0.0
+        for tok in toks & query_tokens:
+            idf = math.log(
+                1.0 + (n_docs - df.get(tok, 0) + 0.5) / (df.get(tok, 0) + 0.5)
+            )
+            score += idf
+        if score > 0.0:
+            scores[name] = score
+    return scores
+
+
+def find_skills(
+    query: str, skill_dirs: list[Path], limit: int = 3
+) -> list[dict[str, Any]]:
+    """Return top-k Level-1 skill metadata entries matching query via IDF ranking."""
+    catalog = build_skill_catalog(skill_dirs)
+    q_tokens = _tokenize(query)
+    idf_scores = _score_catalog_idf(q_tokens, catalog)
+    ranked: list[tuple[float, int, str, dict[str, Any]]] = []
+    for entry in catalog:
+        score = idf_scores.get(entry["name"], 0.0)
+        if score > 0.0:
+            ranked.append((-score, int(entry["bytes"]), entry["name"], entry))
+    ranked.sort(key=lambda row: (row[0], row[1], row[2]))
+    return [row[3] for row in ranked[:limit]]
+
+
 def switch_skills_for_task(
     task_text: str,
     agent_name: str,
     skill_dirs: list[Path],
     max_bytes: int = 16384,
     allowlist: list[str] | None = None,
+    max_skills: int = 3,
 ) -> dict[str, Any]:
-    """Score catalog entries against task_text + allowlist and select within max_bytes."""
+    """Score catalog entries via IDF + allowlist and select up to max_skills within max_bytes."""
     catalog = build_skill_catalog(skill_dirs)
     task_tokens = _tokenize(task_text)
     allowed = _resolve_skill_allowlist(agent_name, allowlist)
+    idf_scores = _score_catalog_idf(task_tokens, catalog)
 
-    scored: list[tuple[int, int, str, dict[str, Any]]] = []
+    scored: list[tuple[float, int, str, dict[str, Any]]] = []
     for entry in catalog:
-        parts = [entry["name"], entry["description"], *entry.get("tags", [])]
-        item_tokens = _tokenize(" ".join(parts))
-        score = len(task_tokens & item_tokens)
+        score = idf_scores.get(entry["name"], 0.0)
         if entry["name"] in allowed:
-            score += 2
-        if score > 0:
+            score += 2.0
+        if score > 0.0:
             scored.append((-score, int(entry["bytes"]), entry["name"], entry))
 
     scored.sort(key=lambda row: (row[0], row[1], row[2]))
@@ -393,7 +439,7 @@ def switch_skills_for_task(
     total_bytes = 0
     for _, _, _, entry in scored:
         entry_bytes = int(entry["bytes"])
-        if total_bytes + entry_bytes <= max_bytes:
+        if len(selected) < max_skills and total_bytes + entry_bytes <= max_bytes:
             selected.append(entry)
             total_bytes += entry_bytes
         else:

@@ -50,13 +50,6 @@ PILOT_CHAT_COMMANDS: tuple[str, ...] = (
     "stop",
 )
 
-_CHAT_ALIASES: dict[str, str] = {
-    "newproject": "setup",
-    "refresh-expert": "expert",
-    "hunt-skills": "skills",
-    "team": "help",
-}
-
 _COMMAND_DESCRIPTIONS: dict[str, str] = {
     "newproject": "Start a new Pilot project kickoff and load base/extra discovery topics.",
     "status": "Show current phase, active run checkpoint, and detected host apps.",
