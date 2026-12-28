@@ -8,10 +8,11 @@ from typing import Any
 
 from pilot.agents import load_company_roster, load_roster
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
+from pilot.handlers import default_skill_dirs
 from pilot.installer import detect_apps
 from pilot.kickoff import load_topics
 from pilot.memory import read_memory_summary
-from pilot.skills import PERMISSIVE_LICENSES
+from pilot.skills import PERMISSIVE_LICENSES, list_skills_by_team
 from pilot.slop import scan_ai_slop
 from pilot.state_machine import REQUIRED_DOCS, generate_rules_report
 from pilot.storage import read_json
@@ -237,6 +238,7 @@ def _cmd_setup(root: Path) -> dict[str, Any]:
         "setup_done": bool(state.get("setup_done", False)),
         "setup_declined": bool(state.get("setup_declined", False)),
         "prompt": None if (state.get("setup_done") or state.get("setup_declined")) else "Launch the setup agent?",
+        "skills_catalog": list_skills_by_team(default_skill_dirs(root)),
     }
 
 

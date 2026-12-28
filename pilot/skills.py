@@ -291,7 +291,24 @@ def _parse_frontmatter_tags(raw: str) -> list[str]:
     ]
 
 
-def parse_skill_frontmatter(skill_md_path: Path) -> dict[str, Any]:
+def _resolve_skill_team(skill_md_path: Path, skill_root: Path | None = None) -> str:
+    """Return team folder name when nested under <root>/<team>/<name>/SKILL.md, else 'general'."""
+    if skill_root is not None:
+        try:
+            rel = skill_md_path.relative_to(skill_root)
+            if len(rel.parts) == 3:
+                return rel.parts[0]
+            return "general"
+        except ValueError:
+            pass
+    if skill_md_path.parent.parent.parent.name == "skills":
+        return skill_md_path.parent.parent.name
+    return "general"
+
+
+def parse_skill_frontmatter(
+    skill_md_path: Path, skill_root: Path | None = None
+) -> dict[str, Any]:
     """Parse YAML-like frontmatter (name, description, tags) without loading full body."""
     name = skill_md_path.parent.name
     description = ""
@@ -328,6 +345,7 @@ def parse_skill_frontmatter(skill_md_path: Path) -> dict[str, Any]:
 
     return {
         "name": name,
+        "team": _resolve_skill_team(skill_md_path, skill_root),
         "description": description,
         "tags": tags,
         "path": str(skill_md_path),
@@ -346,12 +364,42 @@ def build_skill_catalog(skill_dirs: list[Path]) -> list[dict[str, Any]]:
             {*skill_dir.glob("*/SKILL.md"), *skill_dir.glob("*/*/SKILL.md")}
         )
         for skill_md in candidates:
-            entry = parse_skill_frontmatter(skill_md)
+            entry = parse_skill_frontmatter(skill_md, skill_root=skill_dir)
             if entry["name"] in seen_names:
                 continue
             seen_names.add(entry["name"])
             catalog.append(entry)
     return catalog
+
+
+def _one_liner(description: str, max_len: int = 120) -> str:
+    """Return first sentence of description, capped at max_len characters."""
+    collapsed = " ".join(description.split())
+    if not collapsed:
+        return ""
+    first = collapsed.split(". ", 1)[0].strip()
+    if collapsed.startswith(first + ".") and not first.endswith("."):
+        first += "."
+    if len(first) <= max_len:
+        return first
+    return first[: max_len - 3].rstrip() + "..."
+
+
+def list_skills_by_team(skill_dirs: list[Path]) -> dict[str, list[dict[str, str]]]:
+    """Return {team: [{'name': ..., 'one_liner': ...}]} grouped by team folder."""
+    grouped: dict[str, list[dict[str, str]]] = {}
+    for entry in build_skill_catalog(skill_dirs):
+        team = str(entry.get("team") or "general")
+        grouped.setdefault(team, []).append(
+            {
+                "name": str(entry["name"]),
+                "one_liner": _one_liner(str(entry.get("description", ""))),
+            }
+        )
+    return {
+        team: sorted(items, key=lambda item: item["name"])
+        for team, items in sorted(grouped.items())
+    }
 
 
 def _resolve_skill_allowlist(agent_name: str, allowlist: list[str] | None) -> set[str]:

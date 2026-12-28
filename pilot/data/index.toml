@@ -133,6 +133,7 @@ role = "Setup Agent"
 job = "onboarding, local setup, MCP"
 human_facing = false
 specialist = "devops"
+skills = ["find-skills"]
 
 [company.ravi]
 role = "Researcher"

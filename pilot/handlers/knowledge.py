@@ -21,6 +21,7 @@ from pilot.memory import (
 from pilot.skills import (
     find_skills,
     install_skill_with_history,
+    list_skills_by_team,
     rollback_skill,
     scan_skill_content,
     screen_skill_metadata,
@@ -95,6 +96,14 @@ def _handle_skills(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> 
                     args.query, default_skill_dirs(root), limit=args.limit
                 )
             },
+            as_json=as_json,
+        )
+        return 0
+    if args.skills_command == "catalog":
+        emit(
+            "skills",
+            True,
+            list_skills_by_team(default_skill_dirs(root)),
             as_json=as_json,
         )
         return 0

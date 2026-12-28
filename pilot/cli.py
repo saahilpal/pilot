@@ -184,6 +184,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_skills_find.add_argument("--query", required=True)
     p_skills_find.add_argument("--limit", type=int, default=3)
     p_skills_find.add_argument("--json", action="store_true")
+    skills_sub.add_parser("catalog").add_argument("--json", action="store_true")
 
     p_kickoff = sub.add_parser("kickoff", help="Kickoff topics and decisions")
     kickoff_sub = p_kickoff.add_subparsers(dest="kickoff_command", required=True)
