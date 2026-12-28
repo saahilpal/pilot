@@ -12,6 +12,7 @@ from pilot.installer import detect_apps
 from pilot.kickoff import load_topics
 from pilot.memory import read_memory_summary
 from pilot.skills import PERMISSIVE_LICENSES
+from pilot.slop import scan_ai_slop
 from pilot.state_machine import REQUIRED_DOCS, generate_rules_report
 from pilot.storage import read_json
 
@@ -76,6 +77,7 @@ _COMMAND_DESCRIPTIONS: dict[str, str] = {
     "mcp": "Inspect configured MCP servers (including Synapse).",
     "writer": "Show current single-writer lock owner.",
     "retro": "Show post-cycle retro checklist guidance and mistakes.md path.",
+    "slop": "Scan the project for AI slop (unused imports, stubs, markers, filler prose).",
     "stop": "Save a stop checkpoint and summarize current blockers.",
 }
 
@@ -292,6 +294,11 @@ def _cmd_retro(root: Path) -> dict[str, Any]:
     return {"mistakes_exists": mistakes.is_file(), "mistakes_path": str(mistakes)}
 
 
+def _cmd_slop(root: Path) -> dict[str, Any]:
+    findings = scan_ai_slop(root)
+    return {"count": len(findings), "findings": findings}
+
+
 def _cmd_stop(root: Path) -> dict[str, Any]:
     agent_dir = root / ".agent"
     state = read_json(agent_dir / "state.json", {})
@@ -326,6 +333,7 @@ _HANDLERS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "mcp": _cmd_mcp,
     "writer": _cmd_writer,
     "retro": _cmd_retro,
+    "slop": _cmd_slop,
     "stop": _cmd_stop,
 }
 

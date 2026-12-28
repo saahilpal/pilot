@@ -44,6 +44,7 @@ from pilot.skills import (
     screen_skill_metadata,
     switch_skills_for_task,
 )
+from pilot.slop import remove_ai_slop_in_file, scan_ai_slop
 from pilot.state_machine import (
     generate_rules_report,
     record_user_approval,
@@ -382,6 +383,15 @@ def main(argv: list[str] | None = None) -> int:
     p_eval_fuzz.add_argument("--seed", type=int, default=42)
     p_eval_fuzz.add_argument("--iterations", type=int, default=200)
     p_eval_fuzz.add_argument("--json", action="store_true")
+
+    p_slop = sub.add_parser("slop", help="Scan and clean AI slop across the project")
+    slop_sub = p_slop.add_subparsers(dest="slop_command", required=True)
+    p_slop_scan = slop_sub.add_parser("scan")
+    p_slop_scan.add_argument("--path", action="append", dest="paths")
+    p_slop_scan.add_argument("--json", action="store_true")
+    p_slop_clean = slop_sub.add_parser("clean")
+    p_slop_clean.add_argument("--path", action="append", dest="paths")
+    p_slop_clean.add_argument("--json", action="store_true")
 
     p_expert = sub.add_parser("expert", help="Write or refresh domain expert")
     exp_sub = p_expert.add_subparsers(dest="expert_command", required=True)
@@ -729,6 +739,31 @@ def main(argv: list[str] | None = None) -> int:
                 res = fuzz_security_invariants(seed=args.seed, iterations=args.iterations)
                 _emit("eval", res["ok"], res, None if res["ok"] else "Fuzz invariant failed", as_json=as_json)
                 return 0 if res["ok"] else 1
+
+        if args.command == "slop":
+            targets = [Path(p) if Path(p).is_absolute() else (root / p) for p in (args.paths or [])] or None
+            if args.slop_command == "scan":
+                findings = scan_ai_slop(root, paths=targets)
+                _emit(
+                    "slop",
+                    len(findings) == 0,
+                    {"count": len(findings), "findings": findings},
+                    None if not findings else f"Found {len(findings)} AI slop item(s)",
+                    as_json=as_json,
+                    next_action="Run `pilot slop clean` or fix remaining items" if findings else "Clean",
+                )
+                return 0 if not findings else 1
+            if args.slop_command == "clean":
+                scan_targets = targets or sorted({root / f["file"] for f in scan_ai_slop(root)})
+                cleaned = [remove_ai_slop_in_file(p) for p in scan_targets if p.is_file()]
+                remaining = scan_ai_slop(root, paths=targets)
+                _emit(
+                    "slop",
+                    True,
+                    {"cleaned_files": [c for c in cleaned if c["changed"]], "remaining_count": len(remaining)},
+                    as_json=as_json,
+                )
+                return 0
 
         if args.command == "expert":
             if args.expert_command == "refresh":

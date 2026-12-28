@@ -234,12 +234,14 @@ _HOOK_CONFIG_PATHS = (
 
 
 def run_post_tool_sensors(project_root: Path, event: dict[str, Any]) -> list[str]:
-    """Run fast deterministic PostToolUse sensors (Python syntax + hook integrity)."""
+    """Run fast deterministic PostToolUse sensors (Python syntax, hook integrity, AI slop)."""
     if not bool(event.get("is_write", False)):
         return []
     warnings: list[str] = []
     agent_name = str(event.get("agent_name") or "").lower()
     root_resolved = project_root.resolve()
+    from pilot.slop import scan_ai_slop
+
     for p in event.get("target_paths") or []:
         norm = str(p).replace("\\", "/")
         if agent_name != "user" and any(
@@ -255,4 +257,9 @@ def run_post_tool_sensors(project_root: Path, event: dict[str, Any]) -> list[str
                 py_compile.compile(str(candidate), doraise=True)
             except py_compile.PyCompileError as exc:
                 warnings.append(f"Python syntax error in {p}: {exc.msg}")
+        if candidate.is_file():
+            for item in scan_ai_slop(root_resolved, paths=[candidate]):
+                warnings.append(
+                    f"AI slop ({item['kind']}) in {item['file']}:{item['line']}: {item['detail']}"
+                )
     return warnings

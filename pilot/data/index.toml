@@ -15,7 +15,7 @@ when = "Implementing backend or Python/API features"
 write_paths = ["src/", "pilot/", "api/"]
 effort = "medium"
 internet = false
-skills = ["clean-architecture", "tdd-blueprint"]
+skills = ["clean-architecture", "tdd-blueprint", "deslop"]
 
 [agents.frontend]
 role = "UI components, styling, and client state"
@@ -23,7 +23,7 @@ when = "Building or fixing web/mobile UI"
 write_paths = ["src/ui/", "web/", "app/"]
 effort = "medium"
 internet = false
-skills = ["frontend-design", "accessibility-a11y"]
+skills = ["frontend-design", "accessibility-a11y", "deslop"]
 
 [agents.database]
 role = "Schemas, migrations, and query tuning"
@@ -87,7 +87,7 @@ when = "Checking 4 docs or risky code handoffs"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["review-diff"]
+skills = ["review-diff", "deslop"]
 
 [agents.docs]
 role = "Product, design, quality, and plan docs"
@@ -103,7 +103,7 @@ when = "Simplifying duplicated or complex code"
 write_paths = ["src/", "pilot/"]
 effort = "low"
 internet = false
-skills = ["refactoring", "clean-architecture"]
+skills = ["refactoring", "clean-architecture", "deslop"]
 
 [agents.ai_ml]
 role = "Prompts, evals, RAG, and model integration"
