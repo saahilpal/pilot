@@ -14,9 +14,16 @@ from pilot.agents import build_handoff_brief, check_agent_guard
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
 from pilot.commands import dispatch_slash_command
 from pilot.docs_engine import check_doc_drift, generate_handover
-from pilot.evals import fuzz_security_invariants, replay_events_eval
+from pilot.evals import fuzz_security_invariants, replay_events_eval, run_golden_bench
 from pilot.expert import refresh_domain_expert
-from pilot.git_ops import create_rollback_point, rollback_run
+from pilot.git_ops import (
+    build_intent_diff_preview,
+    create_rollback_point,
+    create_worktree_sandbox,
+    drop_worktree_sandbox,
+    merge_worktree_sandbox,
+    rollback_run,
+)
 from pilot.installer import (
     detect_apps,
     detect_node,
@@ -383,6 +390,18 @@ def main(argv: list[str] | None = None) -> int:
     p_eval_fuzz.add_argument("--seed", type=int, default=42)
     p_eval_fuzz.add_argument("--iterations", type=int, default=200)
     p_eval_fuzz.add_argument("--json", action="store_true")
+    p_eval_bench = eval_sub.add_parser("bench")
+    p_eval_bench.add_argument("--json", action="store_true")
+
+    p_wt = sub.add_parser("worktree", help="Manage isolated git worktree sandboxes")
+    wt_sub = p_wt.add_subparsers(dest="wt_command", required=True)
+    for act in ("create", "merge", "drop"):
+        p_w = wt_sub.add_parser(act)
+        p_w.add_argument("name")
+        p_w.add_argument("--json", action="store_true")
+
+    p_diff = sub.add_parser("diff-preview", help="Show intent-clustered diff summary")
+    p_diff.add_argument("--json", action="store_true")
 
     p_slop = sub.add_parser("slop", help="Scan and clean AI slop across the project")
     slop_sub = p_slop.add_subparsers(dest="slop_command", required=True)
@@ -739,6 +758,25 @@ def main(argv: list[str] | None = None) -> int:
                 res = fuzz_security_invariants(seed=args.seed, iterations=args.iterations)
                 _emit("eval", res["ok"], res, None if res["ok"] else "Fuzz invariant failed", as_json=as_json)
                 return 0 if res["ok"] else 1
+            if args.eval_command == "bench":
+                res = run_golden_bench()
+                _emit("eval", res["ok"], res, None if res["ok"] else "Benchmark failed", as_json=as_json)
+                return 0 if res["ok"] else 1
+
+        if args.command == "worktree":
+            if args.wt_command == "create":
+                _emit("worktree", True, create_worktree_sandbox(root, args.name), as_json=as_json)
+                return 0
+            if args.wt_command == "merge":
+                _emit("worktree", True, merge_worktree_sandbox(root, args.name), as_json=as_json)
+                return 0
+            if args.wt_command == "drop":
+                _emit("worktree", True, drop_worktree_sandbox(root, args.name), as_json=as_json)
+                return 0
+
+        if args.command == "diff-preview":
+            _emit("diff-preview", True, build_intent_diff_preview(root), as_json=as_json)
+            return 0
 
         if args.command == "slop":
             targets = [Path(p) if Path(p).is_absolute() else (root / p) for p in (args.paths or [])] or None

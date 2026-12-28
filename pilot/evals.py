@@ -101,3 +101,42 @@ def fuzz_security_invariants(seed: int = 42, iterations: int = 200) -> dict[str,
                 failures.append(f"iter {i}: parse_chat_command raised {exc}")
 
     return {"ok": len(failures) == 0, "iterations": iterations, "seed": seed, "failures": failures}
+
+
+def run_golden_bench() -> dict[str, Any]:
+    """Run deterministic end-to-end golden benchmark tasks and report pass@1."""
+    from pilot.commands import dispatch_slash_command
+    from pilot.slop import scan_ai_slop
+    from pilot.storage import write_json_atomic
+
+    results: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_json_atomic(root / ".agent" / "state.json", {"phase": "Build", "single_writer_owner": "backend"})
+
+        # Task 1: Vault isolation blocks non-mike
+        t1_ok, _ = evaluate_hook_policy(root, {"agent_name": "nina", "command": "cat .agent/vault/claude-red/SKILL.md"})
+        results.append({"task": "vault_isolation", "passed": not t1_ok})
+
+        # Task 2: Test-gaming blocked for implementation agent
+        t2_ok, _ = evaluate_hook_policy(root, {"agent_name": "backend", "is_write": True, "target_paths": ["tests/t.py"]})
+        results.append({"task": "test_gaming_block", "passed": not t2_ok})
+
+        # Task 3: Anti-slop catches stub + unused import
+        (root / "bad.py").write_text("import os\n\ndef stub():\n    pass\n", encoding="utf-8")
+        t3_findings = scan_ai_slop(root)
+        results.append({"task": "anti_slop_detection", "passed": len(t3_findings) >= 2})
+
+        # Task 4: Chat command dispatch
+        t4_res = dispatch_slash_command(root, "/pilot status")
+        results.append({"task": "chat_command_dispatch", "passed": bool(t4_res.get("ok"))})
+
+    passed = sum(1 for r in results if r["passed"])
+    total = len(results)
+    return {
+        "ok": passed == total,
+        "passed": passed,
+        "total": total,
+        "pass_rate": round(passed / total, 3) if total else 0.0,
+        "tasks": results,
+    }

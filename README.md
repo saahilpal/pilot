@@ -1,60 +1,104 @@
+<div align="center">
+
 # Pilot
 
-## About
-**Pilot** is a cross-platform, disciplined multi-agent orchestration harness that runs inside the AI coding apps you already use: **Claude Code**, **Codex CLI**, and **agy**.
+**A zero-dependency, security-hardened multi-agent harness for Claude Code, Codex CLI, Antigravity (`agy`), and any LLM.**
 
-You talk to **one main agent**. Before any source code is written, Pilot guides you through structured discovery questions, researches domain best practices, drafts four short design documents, and freezes the design only after your explicit approval. During implementation, a Python 3.11+ standard-library Core enforces phase gates, single-writer locks, protected tests, and safe git rollback points.
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
+[![Cross-Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#compatibility)
 
-## Key Guarantees
-- **Design before code**: 13 base + approved extra kickoff topics -> 4 design docs -> user SHA-256 approval -> `Build`.
-- **User-only approvals**: Agents can never approve docs or flip acceptance criteria to `pass`.
-- **Single writer**: Only one specialist writes source code at a time; parallel work is read-only (research and review).
-- **Zero external Python dependencies**: Core uses Python 3.11+ standard library only, with cross-platform file locking (`O_CREAT | O_EXCL`) and copy/sync installation (no symlinks).
-- **Safe rollback**: Pre-run hidden git ref (`refs/agent/pre/<run_id>`) + working-tree snapshot without touching your active branch.
-- **No token/cost display**: Never tracks, caps, or displays token counts or dollar costs.
+*Design before code. One writer at a time. Zero AI slop. Human-only approvals.*
 
-## Repository Layout
-- `pilot/` — Core Python 3.11+ package:
-  - `cli.py` — `pilot <command> --json` entrypoint
-  - `state_machine.py` — phase gates (`Discover -> Document -> Approve -> Build -> Verify -> Ship`) & rules report
-  - `storage.py` — atomic JSON writes, cross-platform lockfile, Markdown view generator, JSONL logger
-  - `security.py` — secret stripping, command deny-list, untrusted data quarantine, hook policy
-  - `git_ops.py` — pre-run hidden ref snapshots, rollback, scoped milestone commits
-  - `verifier.py` — test runner, protected-tests guard, sole writer of `pass`/`fail` in `features.json`
-  - `checkpoint.py` — continuous per-step checkpoints
-  - `installer.py` & `adapters/` — Claude Code, Codex CLI, and agy adapters + reversible install/uninstall
-  - `kickoff.py`, `skills.py`, `expert.py`, `agents.py`, `memory.py`, `synapse.py` — kickoff, skill screening, domain experts, 14 specialists, memory, and Synapse integration
-- `tests/` — deterministic `unittest` suite covering Core, security, rollback, adapters, and installer
+</div>
+
+---
+
+## Why Pilot?
+
+Most AI coding agents fail in predictable ways: they jump straight into editing files, duplicate helpers, weaken tests to make builds pass, or leak secrets across shell commands.
+
+**Pilot wraps your AI coding host in deterministic Python 3.11+ standard-library guardrails** while keeping the human experience effortless—just type `/pilot` commands in chat.
+
+| Problem in Raw AI Coding | How Pilot Solves It |
+| :--- | :--- |
+| **Coding before thinking** | Enforces `Discover -> Document -> Approve -> Build -> Verify -> Ship` with SHA-256 doc approvals. |
+| **Test gaming** | `PreToolUse` hooks block implementation agents from editing `tests/`; only `tester` / `quinn` own test edits. |
+| **AI slop & bloat** | AST scanner + `PostToolUse` sensors + `verifier` gate block unused imports, stubs, silent `except`s, and duplicate functions. |
+| **Parallel edit collisions** | Single-writer lock (`pilot writer acquire`) + isolated `git worktree` sandboxes (`pilot worktree`). |
+| **Context rot & amnesia** | Episodic memory (`episodes.jsonl`) replays verified failure-to-fix lessons into new specialist handoffs. |
+| **Malicious third-party skills** | Quarantine scanner rejects bundled `node_modules`, `package.json` install hooks, and obfuscated scripts. |
+
+---
 
 ## Quick Start
+
 ```bash
-# Install editable package (Python 3.11+ required)
-pip install -e .
+# 1. Install CLI (pipx recommended on macOS/Homebrew; pip install -e . in a venv)
+pipx install -e .
 
-# Check environment and project status
-pilot status --json
+# 2. Install hooks, slash commands & skills for your host app (Claude Code, Codex, agy, or generic)
+pilot install
 
-# Install native hooks/configs for detected host apps (Claude Code, Codex CLI, agy)
-pilot install --json
+# 3. Verify environment, hook health, and seal integrity
+pilot doctor
 
-# Run unit tests
-python3 -m unittest discover -s tests -v
+# 4. Auto-detect stack & baseline tests without touching source
+pilot setup --auto
 ```
 
-## Core CLI Commands
-- `pilot status --json` — Show current phase, checkpoint, detected apps, Python, and Node.js status
-- `pilot cycle new <version> --json` — Reopen `Discover` from `Ship` for a new cycle
-- `pilot phase <Phase> --json` — Advance phase if all gate checks pass
-- `pilot approve <doc> --json` — Record user approval bound to a doc's SHA-256 hash (blocked for agents)
-- `pilot verify --json` — Run configured tests and update `features.json`
-- `pilot writer acquire|release|status <agent> --json` — Manage the single-writer lock
-- `pilot session start|end --json` — Run session-start smoke checks and append progress entries
-- `pilot checkpoint --run-id <id> --step <s> --next <n> --json` — Save a resume checkpoint
-- `pilot rollback --run-id <id> [--create] --json` — Create or restore a pre-run snapshot
-- `pilot docs handover|check-drift --json` — Generate `handover.md` or check doc drift
-- `pilot cmd <name> --json` — Run any of the 12 slash commands (`newproject`, `status`, `resume`, `checkpoint`, `rollback`, `hunt-skills`, `skills`, `team`, `memory`, `decisions`, `refresh-expert`, `docs`)
-- `pilot rules-report --json` — Print a free rules-compliance report
-- `pilot install --json` / `pilot uninstall --json` — Install or cleanly restore host-app configs
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Human["Human (Chat: /pilot ...)"] --> Host["Host Adapter (Claude / Codex / agy / AGENTS.md)"]
+    Host --> Pre["PreToolUse Guide (Freeze, Lock, Vault, Test-Gaming)"]
+    Pre --> Agent["15-Role Company (Maya, Sam, Sara, Theo, Nina, Quinn, Mike...)"]
+    Agent --> Post["PostToolUse Sensor (py_compile + AST Slop + Hook Guard)"]
+    Post --> Verify["Verifier Gate (Tests + Seal + Slop + Golden Bench)"]
+```
+
+---
+
+## Chat Commands (Human-Facing)
+
+Type any command in chat as `/pilot <cmd>` or `pilot <cmd>`:
+
+- **Lifecycle**: `help`, `setup`, `status`, `plan`, `approve`, `build`, `fix`, `qa`, `red`, `stop`
+- **Knowledge & Tools**: `docs`, `research`, `skills`, `expert`, `mcp`, `writer`, `retro`
+
+---
+
+## The 15-Role Company
+
+Only **Maya** (Product Manager) and **Sam** (Engineering Manager) talk to the human. Work scales automatically:
+- **Small fix**: Theo + Quinn
+- **Medium feature**: Sam, Theo, Nina/Leo, Eva, Quinn
+- **Large / security-sensitive**: Full flow + **Mike** (Red Team, isolated in `.agent/vault/claude-red/`)
+
+---
+
+## Core CLI Reference
+
+- `pilot status` / `pilot doctor` — Project phase, checkpoint, host enforcement, and seal health
+- `pilot setup --auto` — Zero-friction repo & stack detection (`python`, `node`, `rust`, `go`)
+- `pilot worktree create|merge|drop <name>` — Isolated `git worktree` sandboxes with hooks disabled
+- `pilot diff-preview` — Intent-clustered change summary (`Core`, `Tests`, `Docs`, `Config`)
+- `pilot verify` — Runs tests, `.state.seal.json` check, and project-wide AI slop gate
+- `pilot eval replay|fuzz|bench` — Deterministic trajectory replay, 500-iter security fuzzer, and golden benchmark
+- `pilot skills find|screen|scan|install|rollback|switch` — IDF progressive skill discovery & quarantine scanner
+
+---
+
+## Compatibility & Accessibility
+
+- **Zero Python dependencies**: Pure Python 3.11+ standard library (`pipx`, `uv`, `venv`, `python3`, `py -3`).
+- **Cross-platform**: macOS, Linux, and Windows (LF line endings, OS-aware path quoting, `O_CREAT | O_EXCL` file locking).
+- **Accessible by default**: Screen-reader-friendly flat key-value output, zero ANSI escape codes or spinners, explicit `[OK]` / `[ERROR]` labels, and `--json` for automation.
 
 ## License
+
 [MIT](LICENSE)

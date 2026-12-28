@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -120,3 +122,76 @@ def commit_milestone(repo_root: Path, message: str, agent_files: list[str]) -> d
         raise RuntimeError(f"git commit failed: {commit_proc.stderr.strip()}")
     sha = _git(repo_root, "rev-parse", "HEAD").stdout.strip()
     return {"commit": sha, "files": agent_files, "message": message}
+
+
+def _safe_worktree_name(name: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-")
+    if not cleaned:
+        raise ValueError("Invalid worktree name.")
+    return cleaned
+
+
+def create_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
+    """Create an isolated git worktree under .agent/worktrees/<name> with hooks disabled."""
+    safe_name = _safe_worktree_name(name)
+    wt_dir = repo_root / ".agent" / "worktrees" / safe_name
+    branch = f"pilot-wt/{safe_name}"
+    wt_dir.parent.mkdir(parents=True, exist_ok=True)
+    proc = _git(repo_root, "worktree", "add", "-b", branch, str(wt_dir))
+    if proc.returncode != 0:
+        raise RuntimeError(f"git worktree add failed: {proc.stderr.strip()}")
+    # Disable git hooks inside the worktree context to prevent host-hook escape
+    _git(wt_dir, "config", "--local", "core.hooksPath", os.devnull)
+    return {"name": safe_name, "branch": branch, "path": str(wt_dir)}
+
+
+def drop_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
+    """Remove an isolated worktree and its temporary branch."""
+    safe_name = _safe_worktree_name(name)
+    wt_dir = repo_root / ".agent" / "worktrees" / safe_name
+    branch = f"pilot-wt/{safe_name}"
+    if wt_dir.exists():
+        rem = _git(repo_root, "worktree", "remove", "--force", str(wt_dir))
+        if rem.returncode != 0:
+            raise RuntimeError(f"git worktree remove failed: {rem.stderr.strip()}")
+    _git(repo_root, "branch", "-D", branch)
+    return {"dropped": safe_name, "branch": branch}
+
+
+def merge_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
+    """Fast-forward or merge verified worktree branch into current branch, then clean up."""
+    safe_name = _safe_worktree_name(name)
+    branch = f"pilot-wt/{safe_name}"
+    merge = _git(repo_root, "merge", "--no-ff", branch, "-m", f"merge pilot worktree {safe_name}")
+    if merge.returncode != 0:
+        raise RuntimeError(f"git merge failed: {merge.stderr.strip()}")
+    drop_worktree_sandbox(repo_root, safe_name)
+    return {"merged": safe_name, "branch": branch}
+
+
+def _classify_intent(rel_path: str) -> str:
+    low = rel_path.lower()
+    if low.startswith("tests/") or "/tests/" in low or Path(low).name.startswith("test_"):
+        return "Tests"
+    if low.endswith(".md") or low.startswith("docs/"):
+        return "Docs"
+    if low.endswith((".toml", ".json", ".yml", ".yaml")) or low.startswith((".", ".github/")):
+        return "Config"
+    if low.endswith((".py", ".js", ".ts", ".go", ".rs")):
+        return "Core"
+    return "Other"
+
+
+def build_intent_diff_preview(repo_root: Path) -> dict[str, Any]:
+    """Group changed/untracked files by intent (Core, Tests, Docs, Config, Other)."""
+    changed = list_changed_source_files(repo_root)
+    clusters: dict[str, list[str]] = {}
+    for rel in changed:
+        cat = _classify_intent(rel)
+        clusters.setdefault(cat, []).append(rel)
+    summary = ", ".join(f"{k}: {len(v)}" for k, v in sorted(clusters.items()))
+    return {
+        "total_files": len(changed),
+        "clusters": clusters,
+        "summary": summary or "No pending source changes.",
+    }
