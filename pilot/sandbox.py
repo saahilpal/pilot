@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -59,9 +60,18 @@ def run_sandboxed(
     if require_sandbox and backend is None:
         raise RuntimeError("No OS sandbox backend available.")
 
-    if backend == "sandbox-exec":
+    already_sandboxed = backend is not None and os.environ.get("PILOT_SANDBOXED") in (
+        "1",
+        backend,
+    )
+    child_env = build_clean_env()
+
+    if already_sandboxed:
+        exec_cmd = list(cmd)
+    elif backend == "sandbox-exec":
         profile = _seatbelt_profile(resolved_root, allow_network=allow_network)
         exec_cmd = ["sandbox-exec", "-p", profile, *cmd]
+        child_env["PILOT_SANDBOXED"] = backend
     elif backend == "bwrap":
         exec_cmd = [
             "bwrap",
@@ -86,6 +96,7 @@ def run_sandboxed(
         if not allow_network:
             exec_cmd.append("--unshare-net")
         exec_cmd.extend(["--", *cmd])
+        child_env["PILOT_SANDBOXED"] = backend
     else:
         exec_cmd = list(cmd)
 
@@ -94,7 +105,7 @@ def run_sandboxed(
         cwd=str(resolved_root),
         capture_output=True,
         text=True,
-        env=build_clean_env(),
+        env=child_env,
         check=False,
     )
     return {
@@ -113,6 +124,7 @@ def handle_sandbox_command(
     cmd: list[str],
     *,
     allow_network: bool,
+    require_sandbox: bool = False,
     as_json: bool,
 ) -> int:
     """Execute `pilot sandbox` CLI subcommand and emit result."""
@@ -128,7 +140,16 @@ def handle_sandbox_command(
             as_json=as_json,
         )
         return 1
-    res = run_sandboxed(root, cmd_args, allow_network=allow_network)
+    try:
+        res = run_sandboxed(
+            root,
+            cmd_args,
+            allow_network=allow_network,
+            require_sandbox=require_sandbox,
+        )
+    except RuntimeError as exc:
+        emit("sandbox", False, None, str(exc), as_json=as_json)
+        return 1
     err = (
         None
         if res["ok"]

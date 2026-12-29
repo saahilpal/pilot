@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -30,6 +31,19 @@ def create_rollback_point(repo_root: Path, run_id: str) -> dict[str, Any]:
 
     head = _git(repo_root, "rev-parse", "--verify", "HEAD")
     head_sha = head.stdout.strip() if head.returncode == 0 else None
+
+    # Capture the user's pre-run staged index tree before touching a temp index.
+    pre_idx_proc = _git(repo_root, "write-tree")
+    index_sha = (
+        pre_idx_proc.stdout.strip()
+        if pre_idx_proc.returncode == 0 and pre_idx_proc.stdout.strip()
+        else None
+    )
+    if index_sha:
+        (agent_dir / "runs" / run_id / "pre_index.json").write_text(
+            json.dumps({"index_tree": index_sha}) + "\n",
+            encoding="utf-8",
+        )
 
     # Use a temporary GIT_INDEX_FILE so the user's real index and branch are untouched.
     tmp_index = agent_dir / "runs" / run_id / "pre.index"
@@ -66,7 +80,22 @@ def create_rollback_point(repo_root: Path, run_id: str) -> dict[str, Any]:
     if upd.returncode != 0:
         raise RuntimeError(f"Failed to update ref {ref_name}: {upd.stderr.strip()}")
 
-    return {"ref": ref_name, "commit": snap_sha, "head": head_sha}
+    return {
+        "ref": ref_name,
+        "commit": snap_sha,
+        "head": head_sha,
+        "index_tree": index_sha,
+    }
+
+
+def _restore_pre_index(repo_root: Path, index_sha: str | None) -> None:
+    """Restore the pre-run staged index tree, or reset to HEAD if unavailable."""
+    if index_sha:
+        res = _git(repo_root, "read-tree", index_sha)
+        if res.returncode == 0:
+            return
+    if _git(repo_root, "rev-parse", "--verify", "HEAD").returncode == 0:
+        _git(repo_root, "reset", "HEAD", "--", ".")
 
 
 def rollback_run(repo_root: Path, run_id: str) -> dict[str, Any]:
@@ -77,9 +106,18 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, Any]:
         raise FileNotFoundError(f"Rollback ref not found: {ref_name}")
     snap_sha = verify.stdout.strip()
 
-    # Unstage agent-staged files before cleaning so they are removed too, while preserving .env*/.venv.
-    if _git(repo_root, "rev-parse", "--verify", "HEAD").returncode == 0:
-        _git(repo_root, "reset", "HEAD", "--", ".")
+    index_sha: str | None = None
+    pre_index_path = repo_root / ".agent" / "runs" / run_id / "pre_index.json"
+    if pre_index_path.is_file():
+        try:
+            data = json.loads(pre_index_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("index_tree"), str):
+                index_sha = data["index_tree"]
+        except (OSError, ValueError):
+            index_sha = None
+
+    # Restore pre-run index before cleaning so agent-staged files are removed, while preserving .env*/.venv.
+    _restore_pre_index(repo_root, index_sha)
 
     clean = _git(
         repo_root,
@@ -105,11 +143,10 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, Any]:
     if checkout.returncode != 0:
         raise RuntimeError(f"git checkout snapshot failed: {checkout.stderr.strip()}")
 
-    # Reset index to HEAD if HEAD exists so staged state isn't polluted by snapshot.
-    if _git(repo_root, "rev-parse", "--verify", "HEAD").returncode == 0:
-        _git(repo_root, "reset", "HEAD", "--", ".")
+    # Re-apply pre-run index so git checkout <snap_sha> doesn't leave snapshot files staged.
+    _restore_pre_index(repo_root, index_sha)
 
-    return {"restored_ref": ref_name, "commit": snap_sha}
+    return {"restored_ref": ref_name, "commit": snap_sha, "index_tree": index_sha}
 
 
 def list_changed_source_files(repo_root: Path) -> list[str]:

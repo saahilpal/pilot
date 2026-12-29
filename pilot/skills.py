@@ -372,13 +372,25 @@ def parse_skill_frontmatter(
     if in_desc_block and desc_lines:
         description = " ".join(desc_lines)
 
+    skill_dir = skill_md_path.parent
+    try:
+        dir_bytes = sum(
+            p.stat().st_size
+            for p in skill_dir.rglob("*")
+            if not p.is_symlink() and p.is_file()
+        )
+    except OSError:
+        dir_bytes = 0
+    if dir_bytes <= 0:
+        dir_bytes = skill_md_path.stat().st_size
+
     return {
         "name": name,
         "team": _resolve_skill_team(skill_md_path, skill_root),
         "description": description,
         "tags": tags,
         "path": str(skill_md_path),
-        "bytes": skill_md_path.stat().st_size,
+        "bytes": dir_bytes,
     }
 
 
@@ -513,8 +525,20 @@ def switch_skills_for_task(
 
     selected: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     total_bytes = 0
     for _, _, _, entry in scored:
+        src_dir = Path(entry["path"]).parent
+        findings = scan_skill_content(src_dir)
+        if findings:
+            skipped.append(
+                {
+                    "name": entry["name"],
+                    "reason": f"security_scan: {findings[0]}",
+                    "findings": findings,
+                }
+            )
+            continue
         entry_bytes = int(entry["bytes"])
         if len(selected) < max_skills and total_bytes + entry_bytes <= max_bytes:
             selected.append(entry)
@@ -522,7 +546,25 @@ def switch_skills_for_task(
         else:
             dropped.append(entry)
 
-    return {"selected": selected, "dropped": dropped, "total_bytes": total_bytes}
+    return {
+        "selected": selected,
+        "dropped": dropped,
+        "skipped": skipped,
+        "total_bytes": total_bytes,
+    }
+
+
+class HydratedSkills(list[str]):
+    """List of hydrated skill names that also carries skipped skill details."""
+
+    def __init__(
+        self,
+        items: list[str] | None = None,
+        *,
+        skipped: list[dict[str, str]] | None = None,
+    ) -> None:
+        super().__init__(items or [])
+        self.skipped: list[dict[str, str]] = list(skipped or [])
 
 
 def hydrate_repo_skills(
@@ -532,12 +574,12 @@ def hydrate_repo_skills(
     task_text: str = "",
     stack: str = "",
     max_skills: int = 6,
-) -> list[str]:
+) -> HydratedSkills:
     """Copy core + stack/task-matched skills from global_dir/skills to repo .agents/skills/."""
     base_global = global_dir if global_dir is not None else (Path.home() / ".agent")
     global_skills_dir = base_global / "skills"
     if not global_skills_dir.is_dir():
-        return []
+        return HydratedSkills()
 
     catalog = build_skill_catalog([global_skills_dir])
     by_name = {entry["name"]: entry for entry in catalog}
@@ -563,14 +605,25 @@ def hydrate_repo_skills(
 
     lock_path = repo_root / ".agent" / "skills.lock"
     hydrated: list[str] = []
+    skipped: list[dict[str, str]] = []
     current_bytes = 0
     for entry in selected:
         src_dir = Path(entry["path"]).parent
-        if scan_skill_content(src_dir):
+        findings = scan_skill_content(src_dir)
+        if findings:
+            skipped.append(
+                {
+                    "name": str(entry["name"]),
+                    "reason": f"security_scan: {findings[0]}",
+                }
+            )
             continue
         entry_bytes = int(entry.get("bytes", 0))
-        budget_ok, _ = check_always_loaded_budget(current_bytes, entry_bytes)
+        budget_ok, budget_reason = check_always_loaded_budget(
+            current_bytes, entry_bytes
+        )
         if not budget_ok:
+            skipped.append({"name": str(entry["name"]), "reason": budget_reason})
             continue
         dst_dir = repo_root / ".agents" / "skills" / entry["name"]
         _copy_dir_no_symlinks(src_dir, dst_dir)
@@ -583,7 +636,7 @@ def hydrate_repo_skills(
         )
         current_bytes += entry_bytes
         hydrated.append(entry["name"])
-    return hydrated
+    return HydratedSkills(hydrated, skipped=skipped)
 
 
 def publish_skill_to_global(

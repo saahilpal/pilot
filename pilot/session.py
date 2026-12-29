@@ -229,7 +229,7 @@ def _recommend_agent_for_prompt(agent_dir: Path, prompt_text: str) -> str:
         return "researcher"
     if any(kw in low for kw in _TEST_PROMPT_KEYWORDS):
         return "tester"
-    return "builder"
+    return "backend"
 
 
 def build_prompt_context(

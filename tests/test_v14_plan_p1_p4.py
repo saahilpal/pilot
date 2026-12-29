@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -92,8 +93,7 @@ class TestV14PlanP1P4(unittest.TestCase):
             self.assertIn("ok", res["stdout"])
 
             if backend == "sandbox-exec":
-                with tempfile.TemporaryDirectory() as outside_tmp:
-                    outside_file = Path(outside_tmp) / "escape.txt"
+                def _assert_outside_write_denied(outside_file: Path) -> None:
                     code = (
                         f"from pathlib import Path; "
                         f"Path({str(outside_file)!r}).write_text('nope')"
@@ -102,6 +102,17 @@ class TestV14PlanP1P4(unittest.TestCase):
                     self.assertFalse(denied["ok"])
                     self.assertNotEqual(denied["returncode"], 0)
                     self.assertFalse(outside_file.exists())
+
+                if os.environ.get("PILOT_SANDBOXED"):
+                    outside_file = Path("/tmp/pilot_sandbox_escape_check.txt")
+                    try:
+                        _assert_outside_write_denied(outside_file)
+                    finally:
+                        if outside_file.exists():
+                            outside_file.unlink()
+                else:
+                    with tempfile.TemporaryDirectory() as outside_tmp:
+                        _assert_outside_write_denied(Path(outside_tmp) / "escape.txt")
 
             out = io.StringIO()
             with patch("sys.stdout", out):

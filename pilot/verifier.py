@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
 from pilot.git_ops import list_changed_source_files
 from pilot.memory import promote_recent_failure_episode, record_episode
+from pilot.sandbox import detect_sandbox_backend, run_sandboxed
 from pilot.security import build_clean_env
 from pilot.slop import scan_ai_slop
 from pilot.storage import (
@@ -55,6 +57,7 @@ def run_verifier(
     commands: list[str] | None = None,
     feature_ids: list[str] | None = None,
     protected_tests_baseline: dict[str, str] | None = None,
+    use_sandbox: bool = True,
 ) -> dict[str, Any]:
     """Run verification commands and mark matching features pass/fail in features.json."""
     agent_dir = repo_root / ".agent"
@@ -69,26 +72,40 @@ def run_verifier(
     results: list[dict[str, Any]] = []
     all_ok = True
     env = build_clean_env()
+    use_os_sandbox = (
+        use_sandbox and os.name != "nt" and detect_sandbox_backend() is not None
+    )
     for cmd in cmds:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            shell=True,
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-        ok = proc.returncode == 0
+        if use_os_sandbox:
+            sres = run_sandboxed(repo_root, ["sh", "-c", cmd], allow_network=False)
+            returncode = int(sres["returncode"])
+            ok = bool(sres["ok"])
+            stdout = str(sres["stdout"])
+            stderr = str(sres["stderr"])
+        else:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(repo_root),
+                shell=True,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            returncode = proc.returncode
+            ok = returncode == 0
+            stdout = proc.stdout
+            stderr = proc.stderr
         if not ok:
             all_ok = False
         results.append(
             {
                 "command": cmd,
-                "returncode": proc.returncode,
+                "returncode": returncode,
                 "ok": ok,
-                "stdout": proc.stdout[-2000:],
-                "stderr": proc.stderr[-2000:],
+                "sandboxed": use_os_sandbox,
+                "stdout": stdout[-2000:],
+                "stderr": stderr[-2000:],
             }
         )
 

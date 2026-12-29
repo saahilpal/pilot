@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from pilot.checkpoint import write_checkpoint
-from pilot.installer import detect_apps, detect_node, detect_python_command
+from pilot.installer import (
+    _is_pilot_hook_cmd,
+    detect_apps,
+    detect_node,
+    detect_python_command,
+)
 from pilot.sandbox import detect_sandbox_backend
 from pilot.storage import read_json, verify_event_chain, verify_state_integrity
 from pilot.synapse import detect_synapse
@@ -93,8 +98,8 @@ def run_doctor(root: Path) -> dict[str, Any]:
     apps = detect_apps(project_root=root)
 
     def _has_pilot_hook(path: Path) -> bool:
-        return path.is_file() and "pilot.cli hook" in path.read_text(
-            encoding="utf-8", errors="replace"
+        return path.is_file() and _is_pilot_hook_cmd(
+            path.read_text(encoding="utf-8", errors="replace")
         )
 
     return {

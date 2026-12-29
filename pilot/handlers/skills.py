@@ -107,7 +107,12 @@ def _handle_skills(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> 
             stack=stack,
             max_skills=getattr(args, "max_skills", 6),
         )
-        emit("skills", True, {"hydrated": hydrated}, as_json=as_json)
+        emit(
+            "skills",
+            True,
+            {"hydrated": hydrated, "skipped": getattr(hydrated, "skipped", [])},
+            as_json=as_json,
+        )
         return 0
     if args.skills_command in ("publish", "sync-global"):
         gdir = Path.home() / ".agent"

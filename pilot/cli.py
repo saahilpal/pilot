@@ -313,6 +313,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_sandbox = sub.add_parser("sandbox", help="Run a command inside an OS sandbox")
     p_sandbox.add_argument("--allow-network", action="store_true")
+    p_sandbox.add_argument("--require-sandbox", action="store_true")
     p_sandbox.add_argument("--json", action="store_true")
     p_sandbox.add_argument("cmd", nargs=argparse.REMAINDER)
     return parser

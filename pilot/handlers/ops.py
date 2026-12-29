@@ -5,14 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from pilot import session
+from pilot import git_ops, session
 from pilot.commands import dispatch_slash_command
-from pilot.git_ops import (
-    build_intent_diff_preview,
-    create_worktree_sandbox,
-    drop_worktree_sandbox,
-    merge_worktree_sandbox,
-)
 from pilot.handlers import auto_checkpoint, emit
 from pilot.installer import detect_apps, install_apps
 from pilot.sandbox import handle_sandbox_command
@@ -158,7 +152,11 @@ def dispatch_ops_command(
         return 0
     if cmd == "sandbox":
         return handle_sandbox_command(
-            root, args.cmd, allow_network=bool(args.allow_network), as_json=as_json
+            root,
+            args.cmd,
+            allow_network=bool(args.allow_network),
+            require_sandbox=bool(getattr(args, "require_sandbox", False)),
+            as_json=as_json,
         )
     if cmd == "setup":
         if args.auto:
@@ -227,14 +225,15 @@ def dispatch_ops_command(
             return 0
     if cmd == "worktree":
         wt_fn = {
-            "create": create_worktree_sandbox,
-            "merge": merge_worktree_sandbox,
-            "drop": drop_worktree_sandbox,
+            "create": git_ops.create_worktree_sandbox,
+            "merge": git_ops.merge_worktree_sandbox,
+            "drop": git_ops.drop_worktree_sandbox,
         }[args.wt_command]
         emit("worktree", True, wt_fn(root, args.name), as_json=as_json)
         return 0
     if cmd == "diff-preview":
-        emit("diff-preview", True, build_intent_diff_preview(root), as_json=as_json)
+        prev = git_ops.build_intent_diff_preview(root)
+        emit("diff-preview", True, prev, as_json=as_json)
         return 0
     if cmd == "compact":
         run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")

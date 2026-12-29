@@ -9,7 +9,7 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20dependencies-brightgreen.svg)](pyproject.toml)
 [![150 Tests Passing](https://img.shields.io/badge/tests-150%20passing-brightgreen.svg)](#core-capabilities--cli-reference)
-[![Mutation Score 1.0](https://img.shields.io/badge/mutation%20score-1.0-brightgreen.svg)](#core-capabilities--cli-reference)
+[![Security Mutation Score 1.0](https://img.shields.io/badge/security.py%20mutation-1.0-brightgreen.svg)](#core-capabilities--cli-reference)
 [![MIT License](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
 [![macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#compatibility-security-boundaries--license)
 
@@ -86,7 +86,7 @@ Once you install Pilot and run `pilot init`, open your AI coding chat as usual. 
 | **Sycophantic agreement** | Blind voting, `NO — [evidence]` invariant checks, and independent blocking gates (`Eva`, `Quinn`, `Mike`). |
 | **Context rot** | 10-line specialist handoffs, `pilot compact` log compaction, and `episodes.jsonl` failure-to-fix replay. |
 | **Supply-chain skill malware** | `pilot skills scan` quarantine rejects bundled `node_modules/`, install-time hooks, obfuscated scripts, and outside-root symlinks. |
-| **Unisolated shell commands** | `pilot sandbox` runs commands in an OS sandbox with network disabled by default and secrets stripped; `pilot worktree` isolates git branches. |
+| **Unisolated shell commands** | `pilot sandbox` and `pilot verify` run commands in an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux) with network disabled by default and secrets stripped; `pilot worktree` isolates git branches. |
 
 ---
 
@@ -107,7 +107,7 @@ sequenceDiagram
     participant H as Human (Chat)
     participant U as UserPromptSubmit (Maya + Context/Skills)
     participant P as PreToolUse (Freeze/Lock/Tests/Vault)
-    participant S as Specialist in Worktree + Sandbox
+    participant S as Specialist (Worktree / Sandbox)
     participant O as PostToolUse (py_compile + AST Slop)
     participant Q as Quinn (QA) + Mike (Red-Team)
     participant V as Victor (Release)
@@ -115,7 +115,7 @@ sequenceDiagram
     H->>U: Prompt, "/pilot ..." command, or "approve all 4 docs"
     U->>P: Record SHA-256 approval (if human), switch skills, inject compact context
     P->>S: Allow write only if Build phase, single-writer lock held, and path in scope
-    S->>O: Edit code or run command inside isolated git worktree + OS sandbox
+    S->>O: Edit code or run command (via pilot worktree / pilot sandbox)
     O-->>S: Run py_compile + AST slop scan — warn on syntax, stubs, or unused imports
     O->>Q: Hand off to Quinn (tests/) and Mike (.agent/vault/claude-red/)
     Q-->>H: Block release on failing criteria or security findings
@@ -132,7 +132,7 @@ sequenceDiagram
 | **SessionStart** | `pilot session_start` loads `.agent/state.json`, seal check, and latest checkpoint. | Stale context, unsealed state tampering, and lost run progress. |
 | **UserPromptSubmit** | Records human-only SHA-256 doc approvals, dispatches `/pilot` commands, and switches task skills. | Agents self-approving design docs or loading bloated irrelevant skill context. |
 | **PreToolUse** | `evaluate_hook_policy` checks phase freeze, `single_writer_owner`, path boundaries, secrets, and dangerous commands. | Coding before `Build`, concurrent writers, `tests/` edits by builders, `.env`/vault leaks, and symlink escapes. |
-| **Worktree + Sandbox** | `pilot worktree` isolates branches; `pilot sandbox` runs with network off and `build_clean_env`. | Dirty main-branch conflicts, secret env-var exfiltration, and unisolated shell side effects. |
+| **Worktree + Sandbox** | `pilot worktree` isolates branches; `pilot sandbox` / `pilot verify` use `sandbox-exec` (macOS) or `bwrap` (Linux) with network off and `build_clean_env`. | Dirty main-branch conflicts, secret env-var exfiltration, and unisolated shell side effects. |
 | **PostToolUse** | `run_post_tool_sensors` runs `py_compile`, hook config integrity checks, and `pilot slop scan`. | Broken Python syntax, hook tampering, unused imports, stub functions, `TODO`s, and silent `except`s. |
 | **Verify & Eval Gates** | `pilot verify` (unit tests + seal + slop), `pilot eval mutate\|fuzz`, Quinn (`tests/`), and Mike (`.agent/vault/`). | Regressions, weak tests (mutation < 1.0), hook bypasses, and unverified release claims. |
 
@@ -155,12 +155,12 @@ Every specialist enforces `NO — [evidence]` when a proposal breaks invariants 
 
 ## Core Capabilities & CLI Reference
 
-- `pilot init` — Install native host hooks (`Claude`, `Codex`, `agy`, or `AGENTS.md` fallback) and run auto setup.
+- `pilot init` — Install native host hooks (`claude`, `codex`, `agy`) or prompt-only `generic` `AGENTS.md` fallback and run auto setup.
 - `pilot doctor` — Check Python, PATH, git, seal integrity (`.state.seal.json`), and host hook enforcement.
 - `pilot worktree create|merge|drop <name>` — Manage isolated `git worktree` sandboxes for parallel-safe builds.
-- `pilot sandbox [--allow-network] <cmd>` — Execute commands inside an OS sandbox with clean environment stripping.
-- `pilot verify` — Run the full verification gate: unit tests (`150/150`), seal check, and project-wide AST AI slop scan.
-- `pilot eval mutate|bench|fuzz|replay` — Run security mutation testing (`1.0` score), golden benchmarks, 500-iteration hook fuzzer, and trajectory replay.
+- `pilot sandbox [--allow-network] <cmd>` — Execute commands inside an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux, clean-env fallback elsewhere) with secret stripping.
+- `pilot verify` — Run the full verification gate (inside `sandbox-exec` / `bwrap` on POSIX): unit tests (`150/150`), seal check, and project-wide AST AI slop scan.
+- `pilot eval mutate|bench|fuzz|replay` — Run `pilot/security.py` mutation testing (`1.0` score), `4` deterministic policy checks (`bench`, not a full live LLM benchmark), 500-iteration hook fuzzer, and trajectory replay.
 - `pilot impact <file>` — Analyze AST reverse-impact blast radius before editing a module.
 - `pilot diff-preview` — Summarize uncommitted changes grouped by `Core`, `Tests`, `Docs`, and `Config`.
 - `pilot skills collect|publish|catalog|scan` — Discover, quarantine-scan, catalog, and sync repo or global skills.
@@ -173,6 +173,7 @@ Every specialist enforces `NO — [evidence]` when a proposal breaks invariants 
 
 - **Compatibility**: Pure Python 3.11+ standard library (`dependencies = []`), tested on macOS, Linux, and Windows with LF line endings and screen-reader-friendly flat output (`--json` supported).
 - **Security Boundaries**:
+  - Hard tool-block hooks apply to `claude`, `codex`, and `agy`; `generic` hosts are prompt-only (`AGENTS.md`) without hook enforcement.
   - `PreToolUse` hooks block reads/writes to secret paths (`.env`, private keys), `.agent/approvals.json`, host hook configs, and symlinks escaping the project root.
   - `build_clean_env` strips secret-prefixed environment variables before subprocess execution.
   - External skills must pass `pilot skills scan` before installation or global publishing.
