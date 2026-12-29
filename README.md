@@ -54,6 +54,28 @@ Once you install Pilot and run `pilot init`, open your AI coding chat as usual. 
 
 ---
 
+## Chat Commands & Use Cases
+
+| `/pilot` Command | When to Use | What Happens |
+| :--- | :--- | :--- |
+| `/pilot setup` | First-time onboarding or missing tools | Triggers Sara's stack detection, hook setup, and MCP check. |
+| `/pilot status` | Checking progress or active locks | Shows current phase, latest checkpoint, and detected host apps. |
+| `/pilot plan` | Starting or reviewing design | Shows current design/plan phase, rules compliance, and architecture freeze status. |
+| `/pilot docs` | Inspecting design-freeze documents | Lists the 4 required `.agent/docs/` files and their SHA-256 approval status. |
+| `/pilot approve` | Checking who can unlock `Build` | Displays doc approval status (only the human can approve via chat). |
+| `/pilot build` | Ready to implement approved design | Verifies `Build` readiness and checks the active single-writer lock. |
+| `/pilot writer` | Coordinating edits across specialists | Shows the current `single_writer_owner` holding the write lock. |
+| `/pilot fix` | Debugging failing tests or errors | Surfaces debugger guidance and the failing test command. |
+| `/pilot qa` | Verifying acceptance criteria | Runs/shows Quinn's QA verification commands and feature status. |
+| `/pilot red` | Pre-release security audit | Shows Mike's isolated red-team vault path (`.agent/vault/claude-red/`) and scope. |
+| `/pilot research` | Reviewing gathered sources | Lists researcher notes under `.agent/notes/researcher/`. |
+| `/pilot skills` \| `/pilot expert` | Managing domain knowledge | Lists pinned `skills.lock` entries or inspects project domain experts. |
+| `/pilot mcp` | Checking external tool servers | Inspects configured MCP servers (including Synapse). |
+| `/pilot retro` | After completing a cycle | Shows post-cycle retro checklist guidance and `mistakes.md` path. |
+| `/pilot stop` \| `/pilot help` | Pausing work or listing commands | `/pilot stop` saves a stop checkpoint; `/pilot help` lists all commands and roles. |
+
+---
+
 ## Why Raw Coding Agents Fail vs. The Pilot Software Factory
 
 | Failure Mode in Raw Agents | How Pilot Enforces Determinism |
@@ -68,7 +90,7 @@ Once you install Pilot and run `pilot init`, open your AI coding chat as usual. 
 
 ---
 
-## How the Factory Works
+## How It Works (End-to-End Request Flow)
 
 ```mermaid
 flowchart LR
@@ -80,18 +102,54 @@ flowchart LR
     F --> G["Release"]
 ```
 
+```mermaid
+sequenceDiagram
+    participant H as Human (Chat)
+    participant U as UserPromptSubmit (Maya + Context/Skills)
+    participant P as PreToolUse (Freeze/Lock/Tests/Vault)
+    participant S as Specialist in Worktree + Sandbox
+    participant O as PostToolUse (py_compile + AST Slop)
+    participant Q as Quinn (QA) + Mike (Red-Team)
+    participant V as Victor (Release)
+
+    H->>U: Prompt, "/pilot ..." command, or "approve all 4 docs"
+    U->>P: Record SHA-256 approval (if human), switch skills, inject compact context
+    P->>S: Allow write only if Build phase, single-writer lock held, and path in scope
+    S->>O: Edit code or run command inside isolated git worktree + OS sandbox
+    O-->>S: Run py_compile + AST slop scan; warn on syntax, stubs, or unused imports
+    O->>Q: Hand off to Quinn (tests/) and Mike (.agent/vault/claude-red/)
+    Q-->>H: Block release on failing criteria or security findings
+    Q->>V: All gates pass (verify + mutation + slop == 0)
+    V->>H: Tag, package, and ship release
+```
+
+---
+
+## System Architecture & Enforcement Layers
+
+| Layer | What Runs | What It Stops |
+| :--- | :--- | :--- |
+| **SessionStart** | `pilot session_start` loads `.agent/state.json`, seal check, and latest checkpoint. | Stale context, unsealed state tampering, and lost run progress. |
+| **UserPromptSubmit** | Records human-only SHA-256 doc approvals, dispatches `/pilot` commands, and switches task skills. | Agents self-approving design docs or loading bloated irrelevant skill context. |
+| **PreToolUse** | `evaluate_hook_policy` checks phase freeze, `single_writer_owner`, path boundaries, secrets, and dangerous commands. | Coding before `Build`, concurrent writers, `tests/` edits by builders, `.env`/vault leaks, and symlink escapes. |
+| **Worktree + Sandbox** | `pilot worktree` isolates branches; `pilot sandbox` runs with network off and `build_clean_env`. | Dirty main-branch conflicts, secret env-var exfiltration, and unisolated shell side effects. |
+| **PostToolUse** | `run_post_tool_sensors` runs `py_compile`, hook config integrity checks, and `pilot slop scan`. | Broken Python syntax, hook tampering, unused imports, stub functions, `TODO`s, and silent `except`s. |
+| **Verify & Eval Gates** | `pilot verify` (unit tests + seal + slop), `pilot eval mutate\|fuzz`, Quinn (`tests/`), and Mike (`.agent/vault/`). | Regressions, weak tests (mutation < 1.0), hook bypasses, and unverified release claims. |
+
 ---
 
 ## 15-Role Engineering Company
 
 Every specialist enforces `NO — [evidence]` when a proposal breaks invariants or adds bloat. Implementation agents hold the single-writer lock (`pilot writer acquire`) and cannot touch `tests/`.
 
-| Group | Roles | Responsibilities & Guardrails |
+| Group | Roles | Scope & Permissions |
 | :--- | :--- | :--- |
-| **Orchestrators** | **Maya** (PM), **Sam** (EM) | Human-facing only; delegate all work and never write source code directly. |
-| **Discovery & Design** | **Sara** (Setup), **Ravi** (Researcher), **Dana** (Domain Expert), **Omar** (Architect), **Ben** (Docs) | Auto-detect stack, gather evidence, freeze architecture, and write concise docs. |
-| **Build** | **Theo** (Senior Engineer / Ponytail), **Nina** (Backend), **Leo** (Frontend), **Isha** (UI/UX) | Minimal diffs inside isolated worktrees; `tests/` locked by `PreToolUse` hooks. |
-| **QA, Red-Team & Release** | **Eva** (Edge-Case), **Quinn** (QA), **Mike** (Red Team), **Victor** (DevOps/Release) | `Eva` and `Quinn` can block release; `Quinn` owns `tests/`; `Mike` runs isolated in `.agent/vault/claude-red/`. |
+| **Orchestrators** | **Maya** (PM), **Sam** (EM) | Human-facing only (`orchestrator_only`); route tasks, run votes, and never write source code. |
+| **Discovery & Architecture** | **Sara** (Setup), **Omar** (Architect) | Sara writes `.github/`, `Dockerfile`, `pyproject.toml`; Omar is read-only (`write_paths = []`) and runs design votes. |
+| **Research & Docs** | **Ravi** (Researcher), **Dana** (Domain Expert), **Ben** (Docs) | Ravi writes `.agent/notes/researcher/` (internet on); Dana also writes `pilot/data/skills/domain/` and `.agents/skills/`; Ben writes `.agent/docs/` and `README.md`. |
+| **Build** | **Theo** (Senior Eng / Ponytail), **Nina** (Backend), **Leo** (Frontend), **Isha** (UI/UX) | Theo writes `src/`, `pilot/`; Nina writes `src/`, `pilot/`, `api/`; Leo & Isha write `src/ui/`, `web/`, `app/`. Require single-writer lock; `tests/` blocked by `PreToolUse`. |
+| **QA & Edge-Case** | **Eva** (Edge-Case), **Quinn** (QA) | Own `tests/` (`write_paths = ["tests/"]`); independent release blockers against acceptance criteria. |
+| **Red-Team & Release** | **Mike** (Red Team), **Victor** (DevOps/Release) | Mike is read-only on source and owns `.agent/vault/claude-red/` (`vault_access = true`); Victor writes `.github/`, `Dockerfile`, `pyproject.toml`. |
 
 ---
 
