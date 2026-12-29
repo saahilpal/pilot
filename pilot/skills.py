@@ -563,8 +563,15 @@ def hydrate_repo_skills(
 
     lock_path = repo_root / ".agent" / "skills.lock"
     hydrated: list[str] = []
+    current_bytes = 0
     for entry in selected:
         src_dir = Path(entry["path"]).parent
+        if scan_skill_content(src_dir):
+            continue
+        entry_bytes = int(entry.get("bytes", 0))
+        budget_ok, _ = check_always_loaded_budget(current_bytes, entry_bytes)
+        if not budget_ok:
+            continue
         dst_dir = repo_root / ".agents" / "skills" / entry["name"]
         _copy_dir_no_symlinks(src_dir, dst_dir)
         record_skill_lock(
@@ -574,6 +581,7 @@ def hydrate_repo_skills(
             commit="hydrated",
             scan_ok=True,
         )
+        current_bytes += entry_bytes
         hydrated.append(entry["name"])
     return hydrated
 

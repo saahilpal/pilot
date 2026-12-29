@@ -180,11 +180,19 @@ def verify_state_integrity(agent_dir: Path) -> tuple[bool, list[str]]:
         return False, [f"Invalid seal file: {exc}"]
     if not isinstance(seal_data, dict):
         return False, ["Invalid seal file format."]
-    hashes = seal_data.get("files") or seal_data.get("hashes") or seal_data
+    if "files" in seal_data:
+        hashes = seal_data["files"]
+    elif "hashes" in seal_data:
+        hashes = seal_data["hashes"]
+    else:
+        hashes = seal_data
     if not isinstance(hashes, dict):
         return False, ["Invalid seal hashes mapping."]
 
     errors: list[str] = []
+    for name in SEALED_STATE_FILES:
+        if (agent_dir / name).exists() and name not in hashes:
+            errors.append(f"Missing hash for sealed state file: {name}")
     for name, expected_sha in hashes.items():
         if name not in SEALED_STATE_FILES:
             continue

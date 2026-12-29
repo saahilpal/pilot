@@ -154,6 +154,9 @@ def transition_phase(
 
 def start_new_cycle(agent_dir: Path, version: str) -> dict[str, Any]:
     """Reopen Discover for a new cycle once the current cycle is in Ship."""
+    ok, errors = verify_state_integrity(agent_dir)
+    if not ok:
+        raise ValueError("; ".join(errors))
     with project_lock(agent_dir):
         state = read_json(agent_dir / "state.json", {})
         current = state.get("phase")
@@ -166,8 +169,11 @@ def start_new_cycle(agent_dir: Path, version: str) -> dict[str, Any]:
         state["discover_topic_index"] = 0
         state["extra_topics_approved"] = False
         state["docs_reviewed"] = False
+        state["seal_required"] = False
         write_json_atomic(agent_dir / "state.json", state)
         write_json_atomic(agent_dir / "approvals.json", {"approvals": {}})
+        if (agent_dir / ".state.seal.json").exists():
+            seal_state_files(agent_dir)
     return state
 
 

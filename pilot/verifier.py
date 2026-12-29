@@ -54,6 +54,7 @@ def run_verifier(
     repo_root: Path,
     commands: list[str] | None = None,
     feature_ids: list[str] | None = None,
+    protected_tests_baseline: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run verification commands and mark matching features pass/fail in features.json."""
     agent_dir = repo_root / ".agent"
@@ -94,6 +95,29 @@ def run_verifier(
     slop_findings = scan_ai_slop(repo_root)
     slop_ok = len(slop_findings) == 0
     if not slop_ok:
+        all_ok = False
+
+    fdata_check = read_json(agent_dir / "features.json", {"features": []})
+    protected_violations: list[str] = []
+    seen_violations: set[str] = set()
+    for feat in fdata_check.get("features", []):
+        for rel in feat.get("protected_tests", []):
+            if not (repo_root / rel).is_file():
+                msg = f"Protected test deleted: {rel}"
+                if msg not in seen_violations:
+                    protected_violations.append(msg)
+                    seen_violations.add(msg)
+    baseline = (
+        protected_tests_baseline
+        if protected_tests_baseline is not None
+        else state.get("protected_tests_baseline")
+    )
+    if isinstance(baseline, dict) and baseline:
+        for msg in check_protected_tests_intact(repo_root, baseline):
+            if msg not in seen_violations:
+                protected_violations.append(msg)
+                seen_violations.add(msg)
+    if protected_violations:
         all_ok = False
 
     new_status = "pass" if all_ok else "fail"
@@ -138,4 +162,5 @@ def run_verifier(
         "results": results,
         "slop_ok": slop_ok,
         "slop_findings": slop_findings[:20],
+        "protected_test_violations": protected_violations,
     }

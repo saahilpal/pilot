@@ -264,6 +264,54 @@ def install_apps(
     return result
 
 
+def _is_pilot_hook_cmd(command: str) -> bool:
+    return "pilot.cli hook" in command or "pilot hook" in command
+
+
+def _strip_pilot_hooks(data: dict[str, Any], *, existed: bool) -> dict[str, Any]:
+    """Remove only Pilot hook commands from a merged hook JSON dict."""
+    out = dict(data)
+    hooks = out.get("hooks")
+    if isinstance(hooks, dict):
+        new_hooks: dict[str, Any] = {}
+        for event_name, entries in hooks.items():
+            if not isinstance(entries, list):
+                new_hooks[event_name] = entries
+                continue
+            kept_entries: list[Any] = []
+            for item in entries:
+                if isinstance(item, dict):
+                    cmd = item.get("command")
+                    if isinstance(cmd, str) and _is_pilot_hook_cmd(cmd):
+                        continue
+                    sub_hooks = item.get("hooks")
+                    if isinstance(sub_hooks, list):
+                        kept_sub = [
+                            h
+                            for h in sub_hooks
+                            if not (
+                                isinstance(h, dict)
+                                and isinstance(h.get("command"), str)
+                                and _is_pilot_hook_cmd(h["command"])
+                            )
+                        ]
+                        if kept_sub:
+                            new_item = dict(item)
+                            new_item["hooks"] = kept_sub
+                            kept_entries.append(new_item)
+                        continue
+                kept_entries.append(item)
+            if kept_entries:
+                new_hooks[event_name] = kept_entries
+        if new_hooks:
+            out["hooks"] = new_hooks
+        else:
+            out.pop("hooks", None)
+            if not existed and set(out.keys()) == {"fail_closed"}:
+                out.pop("fail_closed", None)
+    return out
+
+
 def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict[str, Any]:
     """Restore backed-up files and remove newly created files recorded in install-manifest.json."""
     mdir = (project_root / ".agent") if manifest_dir is None else manifest_dir
@@ -274,19 +322,57 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
 
     restored: list[str] = []
     removed: list[str] = []
+    root_res = project_root.resolve()
     for entry in manifest.get("files", []):
         target = Path(entry["path"])
-        if entry.get("existed") and entry.get("backup"):
-            bak = Path(entry["backup"])
-            if bak.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(bak, target)
+        try:
+            rel_posix = target.resolve().relative_to(root_res).as_posix()
+        except ValueError:
+            rel_posix = target.name
+        bak = Path(entry["backup"]) if entry.get("backup") else None
+        existed = bool(entry.get("existed"))
+
+        if rel_posix in _MERGE_PILOT_MD_PATHS and target.exists():
+            stripped = _PILOT_BLOCK_RE.sub("", target.read_text(encoding="utf-8")).strip()
+            if bak is not None:
                 bak.unlink(missing_ok=True)
-                restored.append(str(target))
-        else:
-            if target.exists():
+            if not existed and not stripped:
                 target.unlink()
                 removed.append(str(target))
+            else:
+                with target.open("w", encoding="utf-8", newline="\n") as fh:
+                    fh.write((stripped + "\n") if stripped else "")
+                if existed:
+                    restored.append(str(target))
+            continue
+
+        if rel_posix in _MERGE_HOOK_JSON_PATHS and target.exists():
+            try:
+                parsed = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                parsed = None
+            if isinstance(parsed, dict):
+                cleaned = _strip_pilot_hooks(parsed, existed=existed)
+                if bak is not None:
+                    bak.unlink(missing_ok=True)
+                if not existed and not cleaned:
+                    target.unlink()
+                    removed.append(str(target))
+                else:
+                    with target.open("w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(json.dumps(cleaned, indent=2) + "\n")
+                    if existed:
+                        restored.append(str(target))
+                continue
+
+        if existed and bak is not None and bak.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(bak, target)
+            bak.unlink(missing_ok=True)
+            restored.append(str(target))
+        elif not existed and target.exists():
+            target.unlink()
+            removed.append(str(target))
 
     manifest_path.unlink(missing_ok=True)
     for rel_dir in (

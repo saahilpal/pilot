@@ -9,7 +9,18 @@ from pathlib import Path
 from typing import Any
 
 _IGNORE_DIRS = frozenset(
-    {".git", ".agent", ".agents", ".synap", "__pycache__", "node_modules", ".venv", "venv", "dist", "build"}
+    {
+        ".git",
+        ".agent",
+        ".agents",
+        ".synap",
+        "__pycache__",
+        "node_modules",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+    }
 )
 _TODO_RE = re.compile(r"^\s*(?:#|//|/\*)\s*(?:TODO|FIXME|XXX|HACK)\b")
 _AI_FILLER_RE = re.compile(
@@ -26,7 +37,14 @@ def _iter_target_files(root: Path, paths: list[Path] | None = None) -> list[Path
     for p in sorted(root.rglob("*")):
         if any(part in _IGNORE_DIRS for part in p.parts):
             continue
-        if p.is_file() and p.suffix.lower() in {".py", ".js", ".ts", ".mjs", ".cjs", ".md"}:
+        if p.is_file() and p.suffix.lower() in {
+            ".py",
+            ".js",
+            ".ts",
+            ".mjs",
+            ".cjs",
+            ".md",
+        }:
             files.append(p)
     return files
 
@@ -61,36 +79,97 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
 
     for name, ln in _unused_imports_py(tree, path):
         findings.append(
-            {"file": rel, "line": ln, "kind": "unused_import", "detail": f"Unused import '{name}'"}
+            {
+                "file": rel,
+                "line": ln,
+                "kind": "unused_import",
+                "detail": f"Unused import '{name}'",
+            }
         )
 
-    is_test_or_cli = path.name == "cli.py" or "tests" in path.parts or path.name.startswith("test_")
+    lines = src.splitlines()
+    is_test_or_cli = (
+        path.name == "cli.py" or "tests" in path.parts or path.name.startswith("test_")
+    )
     if not is_test_or_cli:
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(node.body) == 1:
-                stmt = node.body[0]
-                is_pass = isinstance(stmt, ast.Pass)
-                is_ellipsis = isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
-                if is_pass or is_ellipsis:
-                    findings.append(
-                        {"file": rel, "line": node.lineno, "kind": "stub_function", "detail": f"Stub function '{node.name}'"}
-                    )
-            if isinstance(node, ast.ExceptHandler):
-                if node.type is None or (
-                    isinstance(node.type, ast.Name)
-                    and node.type.id == "Exception"
-                    and len(node.body) == 1
-                    and isinstance(node.body[0], ast.Pass)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                body = node.body
+                if (
+                    body
+                    and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)
                 ):
-                    findings.append(
-                        {"file": rel, "line": node.lineno, "kind": "silent_except", "detail": "Broad or silent except block"}
+                    body = body[1:]
+                if len(body) == 1:
+                    stmt = body[0]
+                    is_pass = isinstance(stmt, ast.Pass)
+                    is_ellipsis = (
+                        isinstance(stmt, ast.Expr)
+                        and isinstance(stmt.value, ast.Constant)
+                        and stmt.value.value is Ellipsis
                     )
+                    if is_pass or is_ellipsis:
+                        findings.append(
+                            {
+                                "file": rel,
+                                "line": node.lineno,
+                                "kind": "stub_function",
+                                "detail": f"Stub function '{node.name}'",
+                            }
+                        )
+            elif isinstance(node, ast.ExceptHandler):
+                is_broad = node.type is None or (
+                    isinstance(node.type, ast.Name)
+                    and node.type.id in {"Exception", "BaseException"}
+                )
+                is_empty = len(node.body) == 1 and (
+                    isinstance(node.body[0], ast.Pass)
+                    or (
+                        isinstance(node.body[0], ast.Expr)
+                        and isinstance(node.body[0].value, ast.Constant)
+                        and node.body[0].value.value is Ellipsis
+                    )
+                )
+                if node.type is None or (is_broad and is_empty):
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": node.lineno,
+                            "kind": "silent_except",
+                            "detail": "Broad or silent except block",
+                        }
+                    )
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"
+            ):
+                detail = (
+                    lines[node.lineno - 1].strip()
+                    if 1 <= node.lineno <= len(lines)
+                    else "print(...)"
+                )
+                findings.append(
+                    {
+                        "file": rel,
+                        "line": node.lineno,
+                        "kind": "debug_print",
+                        "detail": detail,
+                    }
+                )
 
-    for idx, line in enumerate(src.splitlines(), start=1):
+    for idx, line in enumerate(lines, start=1):
         if not is_test_or_cli and _TODO_RE.search(line):
-            findings.append({"file": rel, "line": idx, "kind": "todo_marker", "detail": line.strip()})
-        if not is_test_or_cli and re.search(r"\bprint\(", line):
-            findings.append({"file": rel, "line": idx, "kind": "debug_print", "detail": line.strip()})
+            findings.append(
+                {
+                    "file": rel,
+                    "line": idx,
+                    "kind": "todo_marker",
+                    "detail": line.strip(),
+                }
+            )
     return findings
 
 
@@ -111,32 +190,72 @@ def scan_ai_slop(root: Path, paths: list[Path] | None = None) -> list[dict[str, 
         elif ext in {".js", ".ts", ".mjs", ".cjs"}:
             for idx, line in enumerate(src.splitlines(), start=1):
                 if _TODO_RE.search(line):
-                    findings.append({"file": rel, "line": idx, "kind": "todo_marker", "detail": line.strip()})
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": idx,
+                            "kind": "todo_marker",
+                            "detail": line.strip(),
+                        }
+                    )
                 if "console.log(" in line:
-                    findings.append({"file": rel, "line": idx, "kind": "debug_print", "detail": line.strip()})
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": idx,
+                            "kind": "debug_print",
+                            "detail": line.strip(),
+                        }
+                    )
                 if _JS_PLACEHOLDER_RE.search(line):
-                    findings.append({"file": rel, "line": idx, "kind": "placeholder_comment", "detail": line.strip()})
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": idx,
+                            "kind": "placeholder_comment",
+                            "detail": line.strip(),
+                        }
+                    )
         elif ext == ".md":
             if path.name == "SKILL.md" and "deslop" in path.parts:
                 continue
             for idx, line in enumerate(src.splitlines(), start=1):
                 m = _AI_FILLER_RE.search(line)
                 if m:
-                    findings.append({"file": rel, "line": idx, "kind": "ai_filler_prose", "detail": m.group(0)})
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": idx,
+                            "kind": "ai_filler_prose",
+                            "detail": m.group(0),
+                        }
+                    )
 
     if paths is None:
         seen_bodies: dict[str, tuple[str, int, str]] = {}
         for path in _iter_target_files(root_res, paths=None):
-            if path.suffix.lower() != ".py" or "tests" in path.parts or path.name.startswith("test_"):
+            if (
+                path.suffix.lower() != ".py"
+                or "tests" in path.parts
+                or path.name.startswith("test_")
+            ):
                 continue
             try:
                 rel = path.resolve().relative_to(root_res).as_posix()
-                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
+                tree = ast.parse(
+                    path.read_text(encoding="utf-8", errors="replace"),
+                    filename=str(path),
+                )
             except (SyntaxError, ValueError):
                 continue
             for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(node.body) >= 2:
-                    body_dump = "".join(ast.dump(s, include_attributes=False) for s in node.body)
+                if (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and len(node.body) >= 2
+                ):
+                    body_dump = "".join(
+                        ast.dump(s, include_attributes=False) for s in node.body
+                    )
                     digest = hashlib.sha256(body_dump.encode("utf-8")).hexdigest()[:16]
                     if digest in seen_bodies:
                         first_rel, first_ln, first_name = seen_bodies[digest]

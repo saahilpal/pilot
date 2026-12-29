@@ -77,8 +77,27 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, Any]:
         raise FileNotFoundError(f"Rollback ref not found: {ref_name}")
     snap_sha = verify.stdout.strip()
 
-    # Remove tracked/untracked files outside .agent, .synap, .git, then checkout snapshot tree.
-    clean = _git(repo_root, "clean", "-fd", "-e", ".agent", "-e", ".synap")
+    # Unstage agent-staged files before cleaning so they are removed too, while preserving .env*/.venv.
+    if _git(repo_root, "rev-parse", "--verify", "HEAD").returncode == 0:
+        _git(repo_root, "reset", "HEAD", "--", ".")
+
+    clean = _git(
+        repo_root,
+        "clean",
+        "-fd",
+        "-e",
+        ".agent",
+        "-e",
+        ".synap",
+        "-e",
+        ".env",
+        "-e",
+        ".env.*",
+        "-e",
+        ".venv",
+        "-e",
+        "venv",
+    )
     if clean.returncode != 0:
         raise RuntimeError(f"git clean failed: {clean.stderr.strip()}")
 
@@ -165,6 +184,8 @@ def drop_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
 
 def merge_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
     """Fast-forward or merge verified worktree branch into current branch, then clean up."""
+    if list_changed_source_files(repo_root):
+        raise RuntimeError("Repository has dirty changes; commit or stash before merging.")
     safe_name = _safe_worktree_name(name)
     wt_dir = repo_root / ".agent" / "worktrees" / safe_name
     if not wt_dir.is_dir():
@@ -175,6 +196,7 @@ def merge_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
     branch = f"pilot-wt/{safe_name}"
     merge = _git(repo_root, "merge", "--no-ff", branch, "-m", f"merge pilot worktree {safe_name}")
     if merge.returncode != 0:
+        _git(repo_root, "merge", "--abort")
         raise RuntimeError(f"git merge failed: {merge.stderr.strip()}")
     drop_worktree_sandbox(repo_root, safe_name)
     return {"merged": safe_name, "branch": branch}

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -134,6 +137,47 @@ def _episode_tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9_.-]+", text.lower()))
 
 
+def _episode_key(ep: dict[str, Any]) -> tuple[str, str, str, tuple[str, ...]]:
+    return (
+        str(ep.get("task", "")),
+        str(ep.get("error_signature", "")),
+        str(ep.get("root_cause", "")),
+        tuple(sorted(str(f) for f in ep.get("files", []))),
+    )
+
+
+def _read_episodes_unlocked(ep_path: Path) -> list[dict[str, Any]]:
+    if not ep_path.is_file():
+        return []
+    episodes: list[dict[str, Any]] = []
+    for line in ep_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            ep = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(ep, dict):
+            episodes.append(ep)
+    return episodes
+
+
+def _write_episodes_atomic(ep_path: Path, episodes: list[dict[str, Any]]) -> None:
+    ep_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = "".join(json.dumps(ep) + "\n" for ep in episodes)
+    fd, tmp_name = tempfile.mkstemp(prefix=".episodes.", dir=str(ep_path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(str(tmp_path), str(ep_path))
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def record_episode(
     agent_dir: Path,
     *,
@@ -143,21 +187,56 @@ def record_episode(
     fix_summary: str,
     verified: bool = False,
     files: list[str] | None = None,
+    max_episodes: int = 200,
+    dedup: bool = True,
 ) -> dict[str, Any]:
-    """Append a structured failure/fix episode to .agent/memory/episodes.jsonl."""
+    """Record a structured failure/fix episode to .agent/memory/episodes.jsonl with dedup and cap."""
+    now_ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    norm_files = sorted(str(f) for f in (files or []))
     ep = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "ts": now_ts,
         "task": task,
         "error_signature": error_signature,
         "root_cause": root_cause,
         "fix_summary": fix_summary,
         "verified": bool(verified),
-        "files": list(files or []),
+        "files": norm_files,
     }
     ep_path = agent_dir / "memory" / "episodes.jsonl"
     ep_path.parent.mkdir(parents=True, exist_ok=True)
-    with project_lock(agent_dir), ep_path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(ep) + "\n")
+    target_key = _episode_key(ep)
+    with project_lock(agent_dir):
+        episodes = _read_episodes_unlocked(ep_path)
+        updated = False
+        if dedup:
+            for existing in episodes:
+                if _episode_key(existing) == target_key:
+                    existing["ts"] = now_ts
+                    existing["verified"] = bool(verified)
+                    existing["fix_summary"] = fix_summary
+                    ep = existing
+                    updated = True
+                    break
+        if not updated:
+            episodes.append(ep)
+
+        if len(episodes) > max_episodes:
+            verified_idx = [
+                i for i, item in enumerate(episodes) if item.get("verified")
+            ]
+            unverified_idx = [
+                i for i, item in enumerate(episodes) if not item.get("verified")
+            ]
+            if len(verified_idx) >= max_episodes:
+                keep_indices = set(verified_idx[-max_episodes:])
+            else:
+                need_unverified = max_episodes - len(verified_idx)
+                keep_indices = set(verified_idx) | set(
+                    unverified_idx[-need_unverified:]
+                )
+            episodes = [item for i, item in enumerate(episodes) if i in keep_indices]
+
+        _write_episodes_atomic(ep_path, episodes)
     return ep
 
 
@@ -168,22 +247,20 @@ def replay_relevant_episodes(
     files: list[str] | None = None,
     limit: int = 3,
 ) -> list[dict[str, Any]]:
-    """Return top matching past episodes, prioritizing verified fixes."""
+    """Return top matching past episodes, combining verified, IDF-weighted overlap, and recency."""
     ep_path = agent_dir / "memory" / "episodes.jsonl"
-    if not ep_path.is_file():
-        return []
     query_tokens = _episode_tokens(" ".join([task_text, *(files or [])]))
     if not query_tokens:
         return []
 
-    scored: list[tuple[int, int, int, dict[str, Any]]] = []
-    for idx, line in enumerate(ep_path.read_text(encoding="utf-8").splitlines()):
-        if not line.strip():
-            continue
-        try:
-            ep = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    with project_lock(agent_dir):
+        episodes = _read_episodes_unlocked(ep_path)
+    if not episodes:
+        return []
+
+    ep_token_sets: list[set[str]] = []
+    df: dict[str, int] = {}
+    for ep in episodes:
         hay = " ".join(
             [
                 str(ep.get("task", "")),
@@ -192,9 +269,22 @@ def replay_relevant_episodes(
                 *(str(f) for f in ep.get("files", [])),
             ]
         )
-        overlap = len(query_tokens & _episode_tokens(hay))
-        if overlap > 0:
-            scored.append((1 if ep.get("verified") else 0, overlap, idx, ep))
+        toks = _episode_tokens(hay)
+        ep_token_sets.append(toks)
+        for tok in toks:
+            df[tok] = df.get(tok, 0) + 1
+
+    total_docs = len(episodes)
+    scored: list[tuple[int, float, int, dict[str, Any]]] = []
+    for idx, (ep, toks) in enumerate(zip(episodes, ep_token_sets)):
+        overlap_tokens = query_tokens & toks
+        if not overlap_tokens:
+            continue
+        idf_score = sum(
+            math.log((total_docs + 1) / (df.get(tok, 0) + 1)) + 1.0
+            for tok in overlap_tokens
+        )
+        scored.append((1 if ep.get("verified") else 0, round(idf_score, 6), idx, ep))
 
     scored.sort(key=lambda row: (row[0], row[1], row[2]), reverse=True)
     return [row[3] for row in scored[:limit]]
@@ -249,4 +339,5 @@ def promote_recent_failure_episode(
         fix_summary="resolved and verified by run_verifier",
         verified=True,
         files=list(files or []),
+        dedup=False,
     )

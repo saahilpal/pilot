@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import collections
 import json
 import shutil
 import tomllib
@@ -147,45 +148,106 @@ def plan_targeted_reads(
     ]
 
 
+def _module_name_for_rel(rel: str) -> str:
+    if rel.endswith("/__init__.py"):
+        return rel[:-12].replace("/", ".")
+    if rel.endswith(".py"):
+        return rel[:-3].replace("/", ".")
+    return rel.replace("/", ".")
+
+
+_AST_IMPORT_CACHE: dict[
+    tuple[str, int], tuple[list[str], list[tuple[bool, str, list[str], int]]]
+] = {}
+
+
+def _extract_file_ast_info(
+    full_path: Path,
+) -> tuple[list[str], list[tuple[bool, str, list[str], int]]]:
+    """Parse a Python file with an mtime-keyed cache, returning (sigs, import_specs)."""
+    try:
+        mtime_ns = full_path.stat().st_mtime_ns
+    except OSError:
+        return ([], [])
+    cache_key = (str(full_path), mtime_ns)
+    cached = _AST_IMPORT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        tree = ast.parse(full_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError):
+        return ([], [])
+
+    sigs: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            sigs.append(f"class {node.name}")
+        elif isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ) and not node.name.startswith("_"):
+            sigs.append(f"def {node.name}()")
+
+    specs: list[tuple[bool, str, list[str], int]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            specs.append((False, "", [a.name for a in node.names], 0))
+        elif isinstance(node, ast.ImportFrom):
+            specs.append(
+                (True, node.module or "", [a.name for a in node.names], node.level)
+            )
+
+    result = (sigs[:12], specs)
+    _AST_IMPORT_CACHE[cache_key] = result
+    return result
+
+
+def _resolve_import_targets(
+    rel: str,
+    specs: list[tuple[bool, str, list[str], int]],
+    mod_to_file: dict[str, str],
+) -> set[str]:
+    """Resolve AST import specs for rel into repo-relative Python file paths."""
+    targets: set[str] = set()
+    rel_parts = Path(rel).parent.parts
+    for is_from, mod_str, names, level in specs:
+        if not is_from:
+            for name in names:
+                cur = name
+                while cur:
+                    target = mod_to_file.get(cur)
+                    if target and target != rel:
+                        targets.add(target)
+                        break
+                    cur = cur.rpartition(".")[0]
+        else:
+            mod = mod_str
+            if level > 0:
+                base_parts = rel_parts[: max(0, len(rel_parts) - (level - 1))]
+                mod = ".".join([*base_parts, mod]) if mod else ".".join(base_parts)
+            if mod in mod_to_file and mod_to_file[mod] != rel:
+                targets.add(mod_to_file[mod])
+            for name in names:
+                cand = f"{mod}.{name}" if mod else name
+                if cand in mod_to_file and mod_to_file[cand] != rel:
+                    targets.add(mod_to_file[cand])
+    return targets
+
+
 def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
     """Build an AST symbol + import-graph PageRank repo map within max_bytes."""
-    files = build_fallback_repo_map(repo_root, max_files=200)
+    files = build_fallback_repo_map(repo_root, max_files=10000)
     py_files = [f for f in files if f.endswith(".py")]
     if not py_files:
         return "\n".join(files)[:max_bytes]
 
     symbols: dict[str, list[str]] = {}
     imports_map: dict[str, set[str]] = {f: set() for f in py_files}
-    stem_to_file = {Path(f).stem: f for f in py_files}
+    mod_to_file = {_module_name_for_rel(f): f for f in py_files}
 
     for rel in py_files:
-        try:
-            tree = ast.parse(
-                (repo_root / rel).read_text(encoding="utf-8", errors="replace")
-            )
-        except SyntaxError:
-            symbols[rel] = []
-            continue
-        sigs: list[str] = []
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef):
-                sigs.append(f"class {node.name}")
-            elif isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and not node.name.startswith("_"):
-                sigs.append(f"def {node.name}()")
-        symbols[rel] = sigs[:12]
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    mod = alias.name.split(".")[-1]
-                    if mod in stem_to_file and stem_to_file[mod] != rel:
-                        imports_map[rel].add(stem_to_file[mod])
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                mod = node.module.split(".")[-1]
-                if mod in stem_to_file and stem_to_file[mod] != rel:
-                    imports_map[rel].add(stem_to_file[mod])
+        sigs, specs = _extract_file_ast_info(repo_root / rel)
+        symbols[rel] = sigs
+        imports_map[rel] = _resolve_import_targets(rel, specs, mod_to_file)
 
     # Lightweight 10-iteration PageRank over import graph
     n = len(py_files)
@@ -217,65 +279,43 @@ def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
     return "\n".join(out_lines)
 
 
-def _module_name_for_rel(rel: str) -> str:
-    if rel.endswith("/__init__.py"):
-        return rel[:-12].replace("/", ".")
-    if rel.endswith(".py"):
-        return rel[:-3].replace("/", ".")
-    return rel.replace("/", ".")
-
-
-def _file_references_target(
-    tree: ast.AST, rel: str, target_mod: str, target_parent: str, target_stem: str
-) -> bool:
-    rel_parts = Path(rel).parent.parts
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == target_mod or alias.name.startswith(target_mod + "."):
-                    return True
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            if node.level > 0:
-                base_parts = rel_parts[: len(rel_parts) - (node.level - 1)]
-                mod = ".".join([*base_parts, mod]) if mod else ".".join(base_parts)
-            if mod == target_mod or mod.startswith(target_mod + "."):
-                return True
-            if mod == target_parent and any(
-                alias.name == target_stem for alias in node.names
-            ):
-                return True
-    return False
-
-
 def analyze_blast_impact(repo_root: Path, target_file: str) -> dict[str, Any]:
-    """Find project modules and test files that import or reference target_file."""
+    """Find project modules and test files transitively importing target_file."""
     p = Path(target_file)
     target_rel = (
         p.resolve().relative_to(repo_root.resolve()).as_posix()
         if p.is_absolute()
         else target_file.replace("\\", "/").lstrip("./")
     )
-    target_mod = _module_name_for_rel(target_rel)
-    target_parent = target_mod.rpartition(".")[0]
-    target_stem = Path(target_rel).stem
+    py_files = [
+        rel
+        for rel in build_fallback_repo_map(repo_root, max_files=10000)
+        if rel.endswith(".py")
+    ]
+    mod_to_file = {_module_name_for_rel(f): f for f in py_files}
+    rev_deps: dict[str, set[str]] = {f: set() for f in py_files}
+
+    for rel in py_files:
+        _, specs = _extract_file_ast_info(repo_root / rel)
+        for dep in _resolve_import_targets(rel, specs, mod_to_file):
+            rev_deps.setdefault(dep, set()).add(rel)
+
+    visited: set[str] = set()
+    queue: collections.deque[str] = collections.deque([target_rel])
+    while queue:
+        cur = queue.popleft()
+        for importer in rev_deps.get(cur, ()):
+            if importer != target_rel and importer not in visited:
+                visited.add(importer)
+                queue.append(importer)
 
     dependents: list[str] = []
     targeted_tests: list[str] = []
-    for rel in build_fallback_repo_map(repo_root, max_files=1000):
-        if not rel.endswith(".py") or rel == target_rel:
-            continue
-        try:
-            tree = ast.parse(
-                (repo_root / rel).read_text(encoding="utf-8", errors="replace")
-            )
-        except SyntaxError:
-            continue
-        if _file_references_target(tree, rel, target_mod, target_parent, target_stem):
-            if rel.startswith("tests/") or Path(rel).name.startswith("test_"):
-                targeted_tests.append(rel)
-            else:
-                dependents.append(rel)
+    for rel in visited:
+        if rel.startswith("tests/") or Path(rel).name.startswith("test_"):
+            targeted_tests.append(rel)
+        else:
+            dependents.append(rel)
 
     return {
         "target": target_rel,

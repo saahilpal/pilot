@@ -171,9 +171,10 @@ def _is_empty_input_guard(stmt: ast.stmt) -> bool:
     )
 
 
-def _collect_bool_return_sites(tree: ast.AST) -> list[tuple[str, int, bool]]:
-    """Return (func_name, lineno, original_bool) for return False/True sites in source order."""
-    sites: list[tuple[str, int, bool]] = []
+def _collect_mutation_sites(tree: ast.AST) -> list[tuple[str, int, str, str]]:
+    """Return (func_name, lineno, kind, desc) for Return/BoolOp/Compare sites in source order."""
+    sites: list[tuple[str, int, str, str]] = []
+    seen_keys: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef) or node.name not in _MUTATION_TARGET_FUNCS:
             continue
@@ -184,43 +185,77 @@ def _collect_bool_return_sites(tree: ast.AST) -> list[tuple[str, int, bool]]:
                     if isinstance(child, ast.Return):
                         empty_guard_lines.add(child.lineno)
         for sub in ast.walk(node):
-            if not isinstance(sub, ast.Return) or sub.lineno in empty_guard_lines:
-                continue
-            val = sub.value
-            if isinstance(val, ast.Constant) and isinstance(val.value, bool):
-                sites.append((node.name, sub.lineno, val.value))
-            elif (
-                isinstance(val, ast.Tuple)
-                and val.elts
-                and isinstance(val.elts[0], ast.Constant)
-                and isinstance(val.elts[0].value, bool)
-            ):
-                sites.append((node.name, sub.lineno, val.elts[0].value))
-    sites.sort(key=lambda item: item[1])
+            if isinstance(sub, ast.Return) and sub.lineno not in empty_guard_lines:
+                val = sub.value
+                if isinstance(val, ast.Constant) and isinstance(val.value, bool):
+                    key = (sub.lineno, "bool_return")
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        sites.append((node.name, sub.lineno, "bool_return", f"{val.value} -> {not val.value}"))
+                elif (
+                    isinstance(val, ast.Tuple)
+                    and val.elts
+                    and isinstance(val.elts[0], ast.Constant)
+                    and isinstance(val.elts[0].value, bool)
+                ):
+                    key = (sub.lineno, "bool_return")
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        sites.append((node.name, sub.lineno, "bool_return", f"{val.elts[0].value} -> {not val.elts[0].value}"))
+            elif isinstance(sub, ast.BoolOp) and isinstance(sub.op, (ast.And, ast.Or)):
+                key = (sub.lineno, "bool_op")
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    desc = "And -> Or" if isinstance(sub.op, ast.And) else "Or -> And"
+                    sites.append((node.name, sub.lineno, "bool_op", desc))
+            elif isinstance(sub, ast.Compare) and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in sub.ops):
+                key = (sub.lineno, "compare_op")
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    first_eq = next(op for op in sub.ops if isinstance(op, (ast.Eq, ast.NotEq)))
+                    desc = "Eq -> NotEq" if isinstance(first_eq, ast.Eq) else "NotEq -> Eq"
+                    sites.append((node.name, sub.lineno, "compare_op", desc))
+    sites.sort(key=lambda item: (item[1], item[2]))
     return sites
 
 
-def _apply_bool_return_mutation(tree: ast.AST, target_lineno: int) -> ast.AST:
-    """Return a deep-copied AST with the bool return at target_lineno flipped."""
+def _apply_mutation(tree: ast.AST, target_lineno: int, kind: str) -> ast.AST:
+    """Return a deep-copied AST with the mutation at (target_lineno, kind) applied."""
     mutated = copy.deepcopy(tree)
     for node in ast.walk(mutated):
         if not isinstance(node, ast.FunctionDef) or node.name not in _MUTATION_TARGET_FUNCS:
             continue
         for sub in ast.walk(node):
-            if not isinstance(sub, ast.Return) or sub.lineno != target_lineno:
+            if getattr(sub, "lineno", None) != target_lineno:
                 continue
-            val = sub.value
-            if isinstance(val, ast.Constant) and isinstance(val.value, bool):
-                val.value = not val.value
-                return mutated
-            if (
-                isinstance(val, ast.Tuple)
-                and val.elts
-                and isinstance(val.elts[0], ast.Constant)
-                and isinstance(val.elts[0].value, bool)
-            ):
-                val.elts[0].value = not val.elts[0].value
-                return mutated
+            if kind == "bool_return" and isinstance(sub, ast.Return):
+                val = sub.value
+                if isinstance(val, ast.Constant) and isinstance(val.value, bool):
+                    val.value = not val.value
+                    return mutated
+                if (
+                    isinstance(val, ast.Tuple)
+                    and val.elts
+                    and isinstance(val.elts[0], ast.Constant)
+                    and isinstance(val.elts[0].value, bool)
+                ):
+                    val.elts[0].value = not val.elts[0].value
+                    return mutated
+            elif kind == "bool_op" and isinstance(sub, ast.BoolOp):
+                if isinstance(sub.op, ast.And):
+                    sub.op = ast.Or()
+                    return mutated
+                if isinstance(sub.op, ast.Or):
+                    sub.op = ast.And()
+                    return mutated
+            elif kind == "compare_op" and isinstance(sub, ast.Compare):
+                for idx, op in enumerate(sub.ops):
+                    if isinstance(op, ast.Eq):
+                        sub.ops[idx] = ast.NotEq()
+                        return mutated
+                    if isinstance(op, ast.NotEq):
+                        sub.ops[idx] = ast.Eq()
+                        return mutated
     return mutated
 
 
@@ -235,7 +270,7 @@ def run_mutation_eval(
         raise FileNotFoundError(f"Mutation target not found: {target_path}")
 
     tree = ast.parse(target_path.read_text(encoding="utf-8"))
-    all_sites = _collect_bool_return_sites(tree)[:max_mutants]
+    all_sites = _collect_mutation_sites(tree)[:max_mutants]
 
     details: list[dict[str, Any]] = []
     killed = 0
@@ -258,14 +293,15 @@ def run_mutation_eval(
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         mut_target = tmp_root / target_rel
 
-        for func_name, lineno, orig_val in all_sites:
-            mutated_tree = _apply_bool_return_mutation(tree, lineno)
+        for func_name, lineno, kind, desc in all_sites:
+            mutated_tree = _apply_mutation(tree, lineno, kind)
             mut_target.write_text(ast.unparse(mutated_tree) + "\n", encoding="utf-8")
             proc = subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "unittest",
+                    "-f",
                     "tests/test_security_and_verifier.py",
                     "tests/test_v10_redteam_fixes.py",
                     "tests/test_v18_security_coverage.py",
@@ -285,7 +321,7 @@ def run_mutation_eval(
                 {
                     "function": func_name,
                     "line": lineno,
-                    "mutated": f"{orig_val} -> {not orig_val}",
+                    "mutated": desc,
                     "killed": is_killed,
                 }
             )
