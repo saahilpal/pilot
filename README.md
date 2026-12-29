@@ -116,7 +116,7 @@ sequenceDiagram
     U->>P: Record SHA-256 approval (if human), switch skills, inject compact context
     P->>S: Allow write only if Build phase, single-writer lock held, and path in scope
     S->>O: Edit code or run command inside isolated git worktree + OS sandbox
-    O-->>S: Run py_compile + AST slop scan; warn on syntax, stubs, or unused imports
+    O-->>S: Run py_compile + AST slop scan — warn on syntax, stubs, or unused imports
     O->>Q: Hand off to Quinn (tests/) and Mike (.agent/vault/claude-red/)
     Q-->>H: Block release on failing criteria or security findings
     Q->>V: All gates pass (verify + mutation + slop == 0)
