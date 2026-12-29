@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pilot-harness"
-version = "0.1.0"
+version = "2.1.0"
 description = "Disciplined cross-platform multi-agent orchestration harness for Claude Code, Codex CLI, and agy"
 readme = "README.md"
 license = {text = "MIT"}
