@@ -197,6 +197,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_skills_collect.add_argument("--stack", default="")
     p_skills_collect.add_argument("--max-skills", type=int, default=6)
     p_skills_collect.add_argument("--json", action="store_true")
+    p_skills_publish = skills_sub.add_parser("publish")
+    p_skills_publish.add_argument("path")
+    p_skills_publish.add_argument("--category", default="domain")
+    p_skills_publish.add_argument("--json", action="store_true")
+    skills_sub.add_parser("sync-global").add_argument("--json", action="store_true")
 
     p_kickoff = sub.add_parser("kickoff", help="Kickoff topics and decisions")
     kickoff_sub = p_kickoff.add_subparsers(dest="kickoff_command", required=True)

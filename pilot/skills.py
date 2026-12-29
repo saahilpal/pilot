@@ -16,6 +16,14 @@ from pilot.storage import read_json, write_json_atomic
 PERMISSIVE_LICENSES = frozenset(
     {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"}
 )
+CURATED_BEST_SKILLS: tuple[str, ...] = (
+    "vercel-labs/agent-browser@agent-browser",
+    "microsoft/playwright-cli@playwright-cli",
+    "cloudflare/security-audit-skill@security-audit",
+    "mattpocock/skills@improve-codebase-architecture",
+    "obra/superpowers@brainstorming",
+    "supabase/agent-skills@supabase-postgres-best-practices",
+)
 _DOC_RISKY_PATTERNS = (
     re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
     re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash)\b", re.IGNORECASE),
@@ -563,3 +571,72 @@ def hydrate_repo_skills(
         )
         hydrated.append(entry["name"])
     return hydrated
+
+
+def publish_skill_to_global(
+    skill_dir: Path,
+    *,
+    global_dir: Path,
+    category: str = "domain",
+) -> dict[str, Any]:
+    """Validate, static-scan, copy without symlinks, and lock a skill into global_dir."""
+    if not (skill_dir / "SKILL.md").is_file():
+        raise ValueError(f"SKILL.md not found in '{skill_dir}'")
+    clean_category = category.strip().strip("/")
+    if not clean_category or "/" in clean_category or ".." in clean_category:
+        raise ValueError(f"Invalid skill category '{category}'")
+    findings = scan_skill_content(skill_dir)
+    if findings:
+        raise ValueError(
+            f"Skill '{skill_dir.name}' failed static scan: {'; '.join(findings)}"
+        )
+
+    skill_name = skill_dir.name
+    target_dir = global_dir / "skills" / clean_category / skill_name
+    _copy_dir_no_symlinks(skill_dir, target_dir)
+    lock_entry = record_skill_lock(
+        global_dir / "skills.lock",
+        skill_name,
+        repo=f"local:{clean_category}",
+        commit="published",
+        scan_ok=True,
+    )
+    return {
+        "name": skill_name,
+        "category": clean_category,
+        "path": str(target_dir),
+        **lock_entry,
+    }
+
+
+def sync_repo_domain_skills_to_global(
+    repo_root: Path,
+    *,
+    global_dir: Path,
+) -> list[dict[str, Any]]:
+    """Publish repo domain skills not yet present in global_dir/skills."""
+    global_skills_dir = global_dir / "skills"
+    existing_names = {
+        entry["name"] for entry in build_skill_catalog([global_skills_dir])
+    }
+    published: list[dict[str, Any]] = []
+    source_roots = (
+        repo_root / "skills" / "domain",
+        repo_root / ".agents" / "skills",
+    )
+    for src_root in source_roots:
+        if not src_root.is_dir():
+            continue
+        for candidate in sorted(src_root.iterdir()):
+            if not candidate.is_dir() or candidate.name == "pilot":
+                continue
+            if not (candidate / "SKILL.md").is_file():
+                continue
+            if candidate.name in existing_names:
+                continue
+            entry = publish_skill_to_global(
+                candidate, global_dir=global_dir, category="domain"
+            )
+            existing_names.add(candidate.name)
+            published.append(entry)
+    return published

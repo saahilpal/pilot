@@ -8,9 +8,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from pilot.installer import init_global_layout
 from pilot.memory import replay_relevant_episodes
 from pilot.security import build_clean_env
-from pilot.skills import find_skills, hydrate_repo_skills
+from pilot.skills import CURATED_BEST_SKILLS, find_skills, hydrate_repo_skills
 from pilot.state_machine import REQUIRED_DOCS, record_user_approval
 from pilot.storage import (
     append_event,
@@ -188,13 +189,22 @@ def setup_auto(
             state["verify_commands"] = [detected_profile["suggested_verify"]]
         write_json_atomic(agent_dir / "state.json", state)
         seal_state_files(agent_dir)
+    effective_global = (Path.home() / ".agent") if global_dir is None else global_dir
+    global_skills = effective_global / "skills"
+    if not global_skills.is_dir() or not any(global_skills.iterdir()):
+        init_global_layout(effective_global)
     hydrated = hydrate_repo_skills(
         repo_root,
-        global_dir=global_dir,
+        global_dir=effective_global,
         task_text=use_case or "",
         stack=str(detected_profile["stack"]),
     )
-    return {**state, "repo_profile": detected_profile, "hydrated_skills": hydrated}
+    return {
+        **state,
+        "repo_profile": detected_profile,
+        "hydrated_skills": hydrated,
+        "curated_best_skills": list(CURATED_BEST_SKILLS),
+    }
 
 
 def _recommend_agent_for_prompt(agent_dir: Path, prompt_text: str) -> str:
