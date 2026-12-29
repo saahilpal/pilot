@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from pilot.adapters.base import AppAdapter, HookEvent, is_write_tool
+from pilot.adapters.base import AppAdapter, HookEvent, hook_runner_prefix, is_write_tool
 
 
 class GenericAdapter(AppAdapter):
@@ -41,17 +41,18 @@ class GenericAdapter(AppAdapter):
     def build_config_files(
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
-        agents_md = (
-            "# Pilot (Generic AGENTS.md + SKILL.md)\n\n"
+        runner = hook_runner_prefix(python_cmd)
+        rules_body = (
             "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
             "Note: This host has no native PreToolUse hooks; enforce Pilot rules via CLI:\n"
-            f"- Check status: `{python_cmd} -m pilot.cli status`\n"
-            f"- Run doctor: `{python_cmd} -m pilot.cli doctor`\n"
+            f"- Check status: `{runner} status`\n"
+            f"- Run doctor: `{runner} doctor`\n"
             "- Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "- Never run `pilot approve` as an agent. Only the human approves.\n"
             "- No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
             "- Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
+        agents_md = f"# Pilot (Generic AGENTS.md + SKILL.md)\n\n{rules_body}"
         skill_md = (
             "---\n"
             "name: pilot\n"
@@ -60,7 +61,20 @@ class GenericAdapter(AppAdapter):
             "# Pilot\n\n"
             "Use `/pilot status`, `/pilot setup`, `/pilot plan`, `/pilot build`, `/pilot qa`, `/pilot red`.\n"
         )
-        return {
+        files: dict[Path, str] = {
             project_root / "AGENTS.md": agents_md,
             project_root / ".agents" / "skills" / "pilot" / "SKILL.md": skill_md,
         }
+        if (project_root / ".cursor").exists():
+            files[project_root / ".cursor" / "rules" / "pilot.mdc"] = (
+                "---\n"
+                "description: Pilot orchestration and phase-gate rules\n"
+                "alwaysApply: true\n"
+                "---\n\n"
+                f"{rules_body}"
+            )
+        if (project_root / ".github").exists():
+            files[project_root / ".github" / "copilot-instructions.md"] = (
+                f"# Pilot (GitHub Copilot)\n\n{rules_body}"
+            )
+        return files

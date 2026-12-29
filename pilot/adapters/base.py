@@ -52,6 +52,13 @@ def is_write_tool(tool_name: str) -> bool:
     return tool_name in _WRITE_TOOLS
 
 
+def hook_runner_prefix(python_cmd: str) -> str:
+    """Return 'pilot' when bare CLI runner is requested, else '<python_cmd> -m pilot.cli'."""
+    if python_cmd.strip() == "pilot":
+        return "pilot"
+    return f"{python_cmd} -m pilot.cli"
+
+
 class AppAdapter:
     name: str = "base"
 

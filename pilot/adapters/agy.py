@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from pilot.adapters.base import AppAdapter, HookEvent, is_write_tool
+from pilot.adapters.base import AppAdapter, HookEvent, hook_runner_prefix, is_write_tool
 
 
 class AgyAdapter(AppAdapter):
@@ -16,8 +16,8 @@ class AgyAdapter(AppAdapter):
     def detect(self, home_dir: Path, project_root: Path) -> bool:
         return (
             shutil.which("agy") is not None
-            or (home_dir / ".gemini").exists()
-            or (project_root / ".agents").exists()
+            or (home_dir / ".gemini" / "antigravity").exists()
+            or (project_root / ".agents" / "hooks.json").exists()
         )
 
     def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
@@ -47,23 +47,18 @@ class AgyAdapter(AppAdapter):
     def build_config_files(
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
-        hook_cmd = f"{python_cmd} -m pilot.cli hook --app agy"
+        runner = hook_runner_prefix(python_cmd)
+        hook_cmd = f"{runner} hook --app agy"
         hooks = {
             "fail_closed": True,
             "hooks": {
                 "PreToolUse": [{"command": hook_cmd}],
-                "PostToolUse": [
-                    {"command": f"{python_cmd} -m pilot.cli hook --app agy --post"}
-                ],
+                "PostToolUse": [{"command": f"{runner} hook --app agy --post"}],
                 "UserPromptSubmit": [
-                    {
-                        "command": f"{python_cmd} -m pilot.cli hook --app agy --user-prompt"
-                    }
+                    {"command": f"{runner} hook --app agy --user-prompt"}
                 ],
                 "SessionStart": [
-                    {
-                        "command": f"{python_cmd} -m pilot.cli hook --app agy --session-start"
-                    }
+                    {"command": f"{runner} hook --app agy --session-start"}
                 ],
             },
         }

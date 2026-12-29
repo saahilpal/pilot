@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from pilot.adapters.base import AppAdapter, HookEvent, is_write_tool
+from pilot.adapters.base import AppAdapter, HookEvent, hook_runner_prefix, is_write_tool
 
 
 class ClaudeAdapter(AppAdapter):
@@ -45,10 +45,11 @@ class ClaudeAdapter(AppAdapter):
     def build_config_files(
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
-        hook_cmd = f"{python_cmd} -m pilot.cli hook --app claude"
-        post_cmd = f"{python_cmd} -m pilot.cli hook --app claude --post"
-        prompt_cmd = f"{python_cmd} -m pilot.cli hook --app claude --user-prompt"
-        session_cmd = f"{python_cmd} -m pilot.cli hook --app claude --session-start"
+        runner = hook_runner_prefix(python_cmd)
+        hook_cmd = f"{runner} hook --app claude"
+        post_cmd = f"{runner} hook --app claude --post"
+        prompt_cmd = f"{runner} hook --app claude --user-prompt"
+        session_cmd = f"{runner} hook --app claude --session-start"
         settings = {
             "hooks": {
                 "SessionStart": [

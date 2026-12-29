@@ -137,7 +137,7 @@ def dispatch_ops_command(
             root,
             args.apps,
             no_global=args.no_global,
-            fallback_generic=args.fallback_generic,
+            fallback_generic=True,
         )
         setup_state = session.setup_auto(
             root,

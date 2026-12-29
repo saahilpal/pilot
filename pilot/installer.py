@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -108,6 +109,71 @@ def detect_node() -> bool:
     return shutil.which("node") is not None
 
 
+def resolve_hook_runner(python_cmd: str | None = None) -> str:
+    """Prefer bare 'pilot' CLI on PATH when runnable outside repo, else '<python> -m pilot.cli'."""
+    if python_cmd is not None:
+        return "pilot" if python_cmd.strip() == "pilot" else f"{python_cmd} -m pilot.cli"
+    if shutil.which("pilot") is not None:
+        proc = subprocess.run(
+            ["pilot", "--help"],
+            cwd=tempfile.gettempdir(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return "pilot"
+    py_cmd = detect_python_command()
+    if not py_cmd:
+        raise RuntimeError("Python 3.11+ is required but was not found.")
+    return f"{py_cmd} -m pilot.cli"
+
+
+_PILOT_BLOCK_RE = re.compile(
+    r"<!-- PILOT:START -->.*?<!-- PILOT:END -->\n?", re.DOTALL
+)
+_MERGE_HOOK_JSON_PATHS = frozenset(
+    {".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"}
+)
+_MERGE_PILOT_MD_PATHS = frozenset({"CLAUDE.md", "AGENTS.md"})
+
+
+def _merge_hook_json(target_path: Path, new_content: str) -> str:
+    """Deep-merge 'hooks' and top-level keys into existing JSON dict if valid."""
+    if not target_path.exists():
+        return new_content
+    try:
+        existing = json.loads(target_path.read_text(encoding="utf-8"))
+        incoming = json.loads(new_content)
+    except (OSError, json.JSONDecodeError):
+        return new_content
+    if not isinstance(existing, dict) or not isinstance(incoming, dict):
+        return new_content
+    if isinstance(existing.get("hooks"), dict) and isinstance(incoming.get("hooks"), dict):
+        merged_hooks = dict(existing["hooks"])
+        merged_hooks.update(incoming["hooks"])
+        existing["hooks"] = merged_hooks
+    elif "hooks" in incoming:
+        existing["hooks"] = incoming["hooks"]
+    for key, val in incoming.items():
+        if key != "hooks":
+            existing[key] = val
+    return json.dumps(existing, indent=2) + "\n"
+
+
+def _merge_pilot_markdown(target_path: Path, new_content: str) -> str:
+    """Wrap Pilot block in markers and preserve any user-written lines outside it."""
+    block = f"<!-- PILOT:START -->\n{new_content.strip()}\n<!-- PILOT:END -->\n"
+    if not target_path.exists():
+        return block
+    existing = target_path.read_text(encoding="utf-8")
+    if _PILOT_BLOCK_RE.search(existing):
+        return _PILOT_BLOCK_RE.sub(lambda _: block, existing, count=1)
+    if existing.strip():
+        return f"{existing.rstrip()}\n\n{block}"
+    return block
+
+
 def detect_apps(
     home_dir: Path | None = None,
     project_root: Path | None = None,
@@ -134,6 +200,11 @@ def install_apps(
     py_cmd = python_cmd or detect_python_command()
     if not py_cmd:
         raise RuntimeError("Python 3.11+ is required but was not found.")
+    adapter_cmd = (
+        python_cmd
+        if python_cmd is not None
+        else ("pilot" if resolve_hook_runner() == "pilot" else py_cmd)
+    )
 
     if global_dir is not None:
         init_global_layout(global_dir)
@@ -149,7 +220,7 @@ def install_apps(
 
     for app in apps:
         adapter = get_adapter(app)
-        files = adapter.build_config_files(py_cmd, project_root)
+        files = adapter.build_config_files(adapter_cmd, project_root)
         app_bytes = 0
         for target_path, content in files.items():
             target_str = str(target_path)
@@ -163,10 +234,17 @@ def install_apps(
                 else:
                     recorded[target_str] = {"path": target_str, "existed": False, "backup": None}
 
+            rel_posix = target_path.relative_to(project_root).as_posix()
+            final_content = content
+            if rel_posix in _MERGE_HOOK_JSON_PATHS:
+                final_content = _merge_hook_json(target_path, content)
+            elif rel_posix in _MERGE_PILOT_MD_PATHS:
+                final_content = _merge_pilot_markdown(target_path, content)
+
             target_path.parent.mkdir(parents=True, exist_ok=True)
             with target_path.open("w", encoding="utf-8", newline="\n") as fh:
-                fh.write(content)
-            app_bytes += len(content.encode("utf-8"))
+                fh.write(final_content)
+            app_bytes += len(final_content.encode("utf-8"))
         size_report[app] = app_bytes
 
     manifest["python_cmd"] = py_cmd

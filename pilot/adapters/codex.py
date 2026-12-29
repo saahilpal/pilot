@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from pilot.adapters.base import AppAdapter, HookEvent, is_write_tool
+from pilot.adapters.base import AppAdapter, HookEvent, hook_runner_prefix, is_write_tool
 
 
 class CodexAdapter(AppAdapter):
@@ -49,7 +49,9 @@ class CodexAdapter(AppAdapter):
         agent_name = str(payload.get("agent") or payload.get("agent_name") or "main")
         return HookEvent(
             app="codex",
-            lifecycle=str(payload.get("event") or "PreToolUse"),
+            lifecycle=str(
+                payload.get("hook_event_name") or payload.get("event") or "PreToolUse"
+            ),
             agent_name=agent_name,
             tool_name=tool_name,
             target_paths=paths,
@@ -61,25 +63,27 @@ class CodexAdapter(AppAdapter):
     def build_config_files(
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
-        hook_cmd = f"{python_cmd} -m pilot.cli hook --app codex"
-        post_cmd = f"{python_cmd} -m pilot.cli hook --app codex --post"
-        prompt_cmd = f"{python_cmd} -m pilot.cli hook --app codex --user-prompt"
-        session_cmd = f"{python_cmd} -m pilot.cli hook --app codex --session-start"
+        runner = hook_runner_prefix(python_cmd)
+        hook_cmd = f"{runner} hook --app codex"
+        post_cmd = f"{runner} hook --app codex --post"
+        prompt_cmd = f"{runner} hook --app codex --user-prompt"
+        session_cmd = f"{runner} hook --app codex --session-start"
+
+        def _matcher_group(command: str) -> list[dict[str, Any]]:
+            return [
+                {"matcher": ".*", "hooks": [{"type": "command", "command": command}]}
+            ]
+
         hooks = {
             "hooks": {
-                "SessionStart": [{"command": session_cmd}],
-                "UserPromptSubmit": [{"command": prompt_cmd}],
-                "PreToolUse": [{"command": hook_cmd}],
-                "PostToolUse": [{"command": post_cmd}],
+                "SessionStart": _matcher_group(session_cmd),
+                "UserPromptSubmit": _matcher_group(prompt_cmd),
+                "PreToolUse": _matcher_group(hook_cmd),
+                "PostToolUse": _matcher_group(post_cmd),
             }
         }
         config_toml = (
-            "# Pilot Codex CLI hook configuration\n"
-            "[hooks]\n"
-            f"SessionStart = [{json.dumps(session_cmd)}]\n"
-            f"UserPromptSubmit = [{json.dumps(prompt_cmd)}]\n"
-            f"PreToolUse = [{json.dumps(hook_cmd)}]\n"
-            f"PostToolUse = [{json.dumps(post_cmd)}]\n"
+            "# Pilot Codex CLI hook configuration\n[features]\ncodex_hooks = true\n"
         )
         agents_md = (
             "# Pilot (Codex CLI)\n\n"
