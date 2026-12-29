@@ -2,37 +2,24 @@
 
 # Pilot
 
-**A zero-dependency, security-hardened multi-agent harness for Claude Code, Codex CLI, Antigravity (`agy`), and any LLM.**
+### The Deterministic AI Software Factory Harness
+
+**Stop letting AI coding agents grade their own homework.**
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](pyproject.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
-[![Cross-Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#compatibility)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20dependencies-brightgreen.svg)](pyproject.toml)
+[![150 Tests Passing](https://img.shields.io/badge/tests-150%20passing-brightgreen.svg)](#core-capabilities--cli-reference)
+[![Mutation Score 1.0](https://img.shields.io/badge/mutation%20score-1.0-brightgreen.svg)](#core-capabilities--cli-reference)
+[![MIT License](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
+[![macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#compatibility-security-boundaries--license)
 
-*Design before code. One writer at a time. Zero AI slop. Human-only approvals.*
+*Works with Claude Code, Codex CLI, Antigravity (`agy`), and any LLM via `AGENTS.md`.*
 
 </div>
 
 ---
 
-## Why Pilot?
-
-Most AI coding agents fail in predictable ways: they jump straight into editing files, duplicate helpers, weaken tests to make builds pass, or leak secrets across shell commands.
-
-**Pilot wraps your AI coding host in deterministic Python 3.11+ standard-library guardrails** while keeping the human experience effortless—just type `/pilot` commands in chat.
-
-| Problem in Raw AI Coding | How Pilot Solves It |
-| :--- | :--- |
-| **Coding before thinking** | Enforces `Discover -> Document -> Approve -> Build -> Verify -> Ship` with SHA-256 doc approvals. |
-| **Test gaming** | `PreToolUse` hooks block implementation agents from editing `tests/`; only `tester` / `quinn` own test edits. |
-| **AI slop & bloat** | AST scanner + `PostToolUse` sensors + `verifier` gate block unused imports, stubs, silent `except`s, and duplicate functions. |
-| **Parallel edit collisions** | Single-writer lock (`pilot writer acquire`) + isolated `git worktree` sandboxes (`pilot worktree`). |
-| **Context rot & amnesia** | Episodic memory (`episodes.jsonl`) replays verified failure-to-fix lessons into new specialist handoffs. |
-| **Malicious third-party skills** | Quarantine scanner rejects bundled `node_modules`, `package.json` install hooks, and obfuscated scripts. |
-
----
-
-## Quick Start
+## One-Line Quick Start
 
 ```bash
 pipx install git+https://github.com/saahilpal/pilot.git && pilot init
@@ -44,93 +31,76 @@ Or with `uv`:
 uv tool install git+https://github.com/saahilpal/pilot.git && pilot init
 ```
 
-Then verify environment, hook health, and seal integrity:
+Verify environment, hook enforcement, and state seal health:
 
 ```bash
 pilot doctor
 ```
 
-For local development from a cloned repo:
+---
 
-```bash
-pipx install -e . && pilot init
-```
+## Why Raw Coding Agents Fail vs. The Pilot Software Factory
+
+| Failure Mode in Raw Agents | How Pilot Enforces Determinism |
+| :--- | :--- |
+| **Coding before design** | Phase state machine (`Discover -> Document -> Approve -> Build -> Verify -> Ship`) blocks source edits until SHA-256 doc approvals are recorded. |
+| **Test gaming** | `PreToolUse` hooks block implementation agents from editing `tests/`; only `tester` (`Quinn`) may modify tests. |
+| **AI slop & duplicate helpers** | AST scanner (`pilot slop scan`) + `PostToolUse` sensors catch unused imports, stub functions, silent `except` blocks, `TODO` markers, and debug `print()`s. |
+| **Sycophantic agreement** | Blind voting, `NO — [evidence]` invariant checks, and independent blocking gates (`Eva`, `Quinn`, `Mike`). |
+| **Context rot** | 10-line specialist handoffs, `pilot compact` log compaction, and `episodes.jsonl` failure-to-fix replay. |
+| **Supply-chain skill malware** | `pilot skills scan` quarantine rejects bundled `node_modules/`, install-time hooks, obfuscated scripts, and outside-root symlinks. |
+| **Unisolated shell commands** | `pilot sandbox` runs commands in an OS sandbox with network disabled by default and secrets stripped; `pilot worktree` isolates git branches. |
 
 ---
 
-## 30-Second Demo
-
-Run a quick check of initialization, guardrails, skill quarantine, and verification:
-
-```bash
-# 1. Initialize Pilot state with generic host fallback
-pilot init --fallback-generic
-
-# 2. Test-gaming hook blocks non-tester edits to tests/ (exit 2)
-echo '{"tool_name":"Edit","tool_input":{"file_path":"tests/test_core.py"},"agent":"builder"}' | pilot hook --app claude
-# -> exit 2 (blocked: only tester/quinn may edit tests/)
-
-# 3. Skill quarantine blocks bundled node_modules/
-pilot skills scan ./untrusted-skill --json
-# -> blocked (node_modules detected)
-
-# 4. Run full verification gate (tests, .state.seal.json, AST slop scan)
-pilot verify
-```
-
----
-
-## Architecture
+## How the Factory Works
 
 ```mermaid
 flowchart LR
-    Human["Human (Chat: /pilot ...)"] --> Host["Host Adapter (Claude / Codex / agy / AGENTS.md)"]
-    Host --> Pre["PreToolUse Guide (Freeze, Lock, Vault, Test-Gaming)"]
-    Pre --> Agent["15-Role Company (Maya, Sam, Sara, Theo, Nina, Quinn, Mike...)"]
-    Agent --> Post["PostToolUse Sensor (py_compile + AST Slop + Hook Guard)"]
-    Post --> Verify["Verifier Gate (Tests + Seal + Slop + Golden Bench)"]
+    A["Setup & Global Skills"] --> B["Research & Domain Skills"]
+    B --> C["Blind Vote & SHA-256 Freeze"]
+    C --> D["Sandboxed Worktree Build"]
+    D --> E["AST Anti-Slop & Mutation Gate"]
+    E --> F["QA & Red-Team"]
+    F --> G["Release"]
 ```
 
 ---
 
-## Chat Commands (Human-Facing)
+## 15-Role Engineering Company
 
-Type any command in chat as `/pilot <cmd>` or `pilot <cmd>`:
+Every specialist enforces `NO — [evidence]` when a proposal breaks invariants or adds bloat. Implementation agents hold the single-writer lock (`pilot writer acquire`) and cannot touch `tests/`.
 
-- **Lifecycle**: `help`, `setup`, `status`, `plan`, `approve`, `build`, `fix`, `qa`, `red`, `stop`
-- **Knowledge & Tools**: `docs`, `research`, `skills`, `expert`, `mcp`, `writer`, `retro`
-
----
-
-## The 15-Role Company
-
-Only **Maya** (Product Manager) and **Sam** (Engineering Manager) talk to the human. Work scales automatically:
-- **Small fix**: Theo + Quinn
-- **Medium feature**: Sam, Theo, Nina/Leo, Eva, Quinn
-- **Large / security-sensitive**: Full flow + **Mike** (Red Team, isolated in `.agent/vault/claude-red/`)
+| Group | Roles | Responsibilities & Guardrails |
+| :--- | :--- | :--- |
+| **Orchestrators** | **Maya** (PM), **Sam** (EM) | Human-facing only; delegate all work and never write source code directly. |
+| **Discovery & Design** | **Sara** (Setup), **Ravi** (Researcher), **Dana** (Domain Expert), **Omar** (Architect), **Ben** (Docs) | Auto-detect stack, gather evidence, freeze architecture, and write concise docs. |
+| **Build** | **Theo** (Senior Engineer / Ponytail), **Nina** (Backend), **Leo** (Frontend), **Isha** (UI/UX) | Minimal diffs inside isolated worktrees; `tests/` locked by `PreToolUse` hooks. |
+| **QA, Red-Team & Release** | **Eva** (Edge-Case), **Quinn** (QA), **Mike** (Red Team), **Victor** (DevOps/Release) | `Eva` and `Quinn` can block release; `Quinn` owns `tests/`; `Mike` runs isolated in `.agent/vault/claude-red/`. |
 
 ---
 
-## Core CLI Reference
+## Core Capabilities & CLI Reference
 
-- `pilot init --yes` — Non-interactive hook install and auto setup with default use case & profile
-- `pilot status` / `pilot doctor` — Project phase, checkpoint, host enforcement, and seal health
-- `pilot setup --auto` — Zero-friction repo & stack detection (`python`, `node`, `rust`, `go`)
-- `pilot worktree create|merge|drop <name>` — Isolated `git worktree` sandboxes with hooks disabled
-- `pilot diff-preview` — Intent-clustered change summary (`Core`, `Tests`, `Docs`, `Config`)
-- `pilot impact <file>` — AST reverse-impact blast-radius analysis
-- `pilot verify` — Runs tests, `.state.seal.json` check, and project-wide AI slop gate
-- `pilot eval replay|fuzz|bench|mutate` — Deterministic trajectory replay, 500-iter security fuzzer, golden benchmark, and security mutation eval
-- `pilot skills find|screen|scan|install|rollback|switch|catalog` — IDF progressive skill discovery, quarantine scanner, and skill catalog
+- `pilot init` — Install native host hooks (`Claude`, `Codex`, `agy`, or `AGENTS.md` fallback) and run auto setup.
+- `pilot doctor` — Check Python, PATH, git, seal integrity (`.state.seal.json`), and host hook enforcement.
+- `pilot worktree create|merge|drop <name>` — Manage isolated `git worktree` sandboxes for parallel-safe builds.
+- `pilot sandbox [--allow-network] <cmd>` — Execute commands inside an OS sandbox with clean environment stripping.
+- `pilot verify` — Run the full verification gate: unit tests (`150/150`), seal check, and project-wide AST AI slop scan.
+- `pilot eval mutate|bench|fuzz|replay` — Run security mutation testing (`1.0` score), golden benchmarks, 500-iteration hook fuzzer, and trajectory replay.
+- `pilot impact <file>` — Analyze AST reverse-impact blast radius before editing a module.
+- `pilot diff-preview` — Summarize uncommitted changes grouped by `Core`, `Tests`, `Docs`, and `Config`.
+- `pilot skills collect|publish|catalog|scan` — Discover, quarantine-scan, catalog, and sync repo or global skills.
+- `pilot compact` — Compact `events.jsonl` and `episodes.jsonl` logs to prevent context bloat.
+- `pilot vault` — Inspect `Mike`'s isolated red-team vault (`.agent/vault/claude-red/`).
 
 ---
 
-## Compatibility & Accessibility
+## Compatibility, Security Boundaries & License
 
-- **Zero Python dependencies**: Pure Python 3.11+ standard library (`pipx`, `uv`, `venv`, `python3`, `py -3`).
-- **Cross-platform**: macOS, Linux, and Windows (LF line endings, OS-aware path quoting, `O_CREAT | O_EXCL` file locking).
-- **Accessible by default**: Screen-reader-friendly flat key-value output, zero ANSI escape codes or spinners, explicit `[OK]` / `[ERROR]` labels, and `--json` for automation.
-
-## License
-
-[MIT](LICENSE)
+- **Compatibility**: Pure Python 3.11+ standard library (`dependencies = []`), tested on macOS, Linux, and Windows with LF line endings and screen-reader-friendly flat output (`--json` supported).
+- **Security Boundaries**:
+  - `PreToolUse` hooks block reads/writes to secret paths (`.env`, private keys), `.agent/approvals.json`, host hook configs, and symlinks escaping the project root.
+  - `build_clean_env` strips secret-prefixed environment variables before subprocess execution.
+  - External skills must pass `pilot skills scan` before installation or global publishing.
+- **License**: [MIT](LICENSE)
