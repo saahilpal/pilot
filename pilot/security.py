@@ -53,7 +53,7 @@ _SHELL_SECRET_RE = re.compile(
     r"(?:^|[\s/\"'])\.env(?:\.(?!example\b)[a-zA-Z0-9_.-]+)?(?=$|[\s\"'])"
 )
 _SHELL_WRITE_RE = re.compile(
-    r"(?:>|>>|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\bpython\d*\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
+    r"(?:>|>>|<<|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\btouch\b|\bln\b|\bchmod\b|\bdd\b|\btruncate\b|\bpatch\b|\bgit\s+(?:apply|checkout|reset)\b|\bcurl\b[^\n;&|]*\s-o\b|\bwget\b[^\n;&|]*\s-O\b|\bpython\d*(?:\.\d+)?\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
 )
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),
@@ -80,10 +80,10 @@ def build_clean_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     src = os.environ if base_env is None else base_env
     clean: dict[str, str] = {}
     for key, val in src.items():
+        if _SECRET_ENV_RE.search(key):
+            continue
         if key.startswith(_KEEP_ENV_PREFIXES):
             clean[key] = val
-            continue
-        if _SECRET_ENV_RE.search(key):
             continue
         clean[key] = val
     return clean
@@ -199,7 +199,9 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 ):
                     return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
                 is_agent_doc_or_note = bool(
-                    re.search(
+                    not re.search(r"(&&|\|\||;|\||`|\$\()", norm_cmd)
+                    and not any(p in norm_cmd for p in ("src/", "pilot/", "tests/"))
+                    and re.search(
                         r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:docs|notes)/",
                         norm_cmd,
                     )
@@ -238,6 +240,9 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
         for p in target_paths:
             if _has_project_symlink_escape(p, project_root):
                 return False, f"Blocked symlink target inside project_root: {p}"
+            if raw_agent != "user" and p not in ("/dev/null", os.devnull):
+                if _normalize_rel_path(p, project_root=project_root) is None:
+                    return False, f"Read target path escapes project_root: {p}"
         if raw_agent not in ("mike", "user"):
             for p in target_paths:
                 norm = p.replace("\\", "/")

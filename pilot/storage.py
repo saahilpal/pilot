@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,6 +32,20 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+_THREAD_LOCKS_GUARD = threading.Lock()
+_THREAD_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _thread_lock_for(lock_path: Path) -> threading.Lock:
+    key = lock_path.resolve()
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _THREAD_LOCKS[key] = lock
+        return lock
+
+
 class FileLock:
     """Cross-platform lockfile using atomic O_CREAT | O_EXCL with stale-lock recovery."""
 
@@ -37,30 +53,50 @@ class FileLock:
         self.lock_path = Path(lock_path)
         self.timeout_s = timeout_s
         self.stale_s = stale_s
+        self._thread_lock = _thread_lock_for(self.lock_path)
+        self._held_thread_lock = False
+        self._token: str | None = None
 
     def acquire(self) -> None:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.timeout_s
-        while True:
-            try:
-                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        if not self._thread_lock.acquire(timeout=max(0.0, self.timeout_s)):
+            raise TimeoutError(f"Timed out waiting for lock: {self.lock_path}")
+        self._held_thread_lock = True
+        token = uuid.uuid4().hex
+        try:
+            while True:
                 try:
-                    os.write(fd, f"{os.getpid()}\n{time.time()}\n".encode())
-                finally:
-                    os.close(fd)
-                return
-            except FileExistsError:
-                if self._try_clear_stale():
-                    continue
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out waiting for lock: {self.lock_path}")
-                time.sleep(0.02)
+                    fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    try:
+                        os.write(fd, f"{os.getpid()}\n{time.time()}\n{token}\n".encode())
+                    finally:
+                        os.close(fd)
+                    self._token = token
+                    return
+                except FileExistsError:
+                    if self._try_clear_stale():
+                        continue
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for lock: {self.lock_path}")
+                    time.sleep(0.02)
+        except BaseException:
+            self._held_thread_lock = False
+            self._thread_lock.release()
+            raise
 
     def _try_clear_stale(self) -> bool:
         try:
             raw = self.lock_path.read_text(encoding="utf-8").splitlines()
-            pid = int(raw[0]) if raw else -1
-            created = float(raw[1]) if len(raw) > 1 else 0.0
+            if len(raw) < 2:
+                # Newly created lockfile may still be mid-write; only clear if mtime is stale.
+                st = self.lock_path.stat()
+                if (time.time() - st.st_mtime) <= self.stale_s:
+                    return False
+                self.lock_path.unlink()
+                return True
+            pid = int(raw[0])
+            created = float(raw[1])
         except (OSError, ValueError):
             return False
         if (time.time() - created) > self.stale_s and not _pid_alive(pid):
@@ -72,10 +108,22 @@ class FileLock:
         return False
 
     def release(self) -> None:
+        token = self._token
+        self._token = None
         try:
-            self.lock_path.unlink()
-        except FileNotFoundError:
-            pass
+            if token is not None:
+                try:
+                    raw = self.lock_path.read_text(encoding="utf-8").splitlines()
+                    if len(raw) >= 3 and raw[2] == token:
+                        self.lock_path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+        finally:
+            if self._held_thread_lock:
+                self._held_thread_lock = False
+                self._thread_lock.release()
 
     def __enter__(self) -> FileLock:
         self.acquire()
@@ -213,6 +261,8 @@ def append_event(agent_dir: Path, run_id: str, event_type: str, details: dict[st
         record = {**core, "entry_sha256": _entry_digest(core)}
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
     return log_path
 
 

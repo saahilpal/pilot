@@ -24,7 +24,7 @@ class ClaudeAdapter(AppAdapter):
         tool_name = str(payload.get("tool_name") or "")
         tool_input = payload.get("tool_input") or {}
         paths: list[str] = []
-        for key in ("file_path", "path", "TargetFile", "Path"):
+        for key in ("file_path", "path", "notebook_path", "TargetFile", "Path"):
             if tool_input.get(key):
                 paths.append(str(tool_input[key]))
         command = str(tool_input.get("command") or tool_input.get("CommandLine") or "")

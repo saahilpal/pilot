@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -272,24 +273,28 @@ def process_user_prompt_hook(
     root: Path, agent_dir: Path, prompt_text: str
 ) -> str:
     """Process UserPromptSubmit approvals, slash commands, and prompt context."""
-    low = prompt_text.lower()
-    negated = any(
-        neg in low
-        for neg in (
-            "do not approve",
-            "don't approve",
-            "dont approve",
-            "not approve",
-            "never approve",
+    low = prompt_text.strip().lower()
+    is_question = "?" in low
+    negated = bool(
+        re.search(
+            r"\b(?:don't|dont|do\s+not|not|never|stop|why|if)\b",
+            low,
         )
     )
-    if not negated:
+    direct_approve = bool(
+        re.search(
+            r"(?:^|[.!\n]\s*)(?:please\s+|i\s+)?approve\b",
+            low,
+        )
+    )
+    if not is_question and not negated and direct_approve:
         if "approve all 4 docs" in low or "approve all docs" in low:
             targets = list(REQUIRED_DOCS)
-        elif "approve" in low:
-            targets = [doc for doc in REQUIRED_DOCS if doc in low]
         else:
-            targets = []
+            targets = [doc for doc in REQUIRED_DOCS if doc in low]
+    else:
+        targets = []
+    if targets:
         approved = [
             doc
             for doc in targets

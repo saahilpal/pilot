@@ -63,6 +63,8 @@ def scan_skill_content(skill_dir: Path) -> list[str]:
     if any(p.is_dir() and p.name == "node_modules" for p in skill_dir.rglob("*")):
         findings.append("Bundled node_modules directory is rejected.")
     for path in sorted(skill_dir.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Symlink rejected in skill directory: {path}")
         if any(part == "node_modules" for part in path.parts):
             continue
         if not path.is_file():
@@ -152,6 +154,9 @@ def _parse_semver(tag: str) -> tuple[int, int, int] | None:
 
 def _copy_dir_no_symlinks(src: Path, dst: Path) -> None:
     """Replace dst with a copy of src without creating symlinks."""
+    for path in src.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Symlink rejected during skill copy: {path}")
     if dst.exists():
         shutil.rmtree(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)

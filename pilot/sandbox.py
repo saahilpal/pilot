@@ -21,13 +21,23 @@ def detect_sandbox_backend() -> str | None:
 
 
 def _seatbelt_profile(resolved_root: Path, *, allow_network: bool) -> str:
-    """Build a macOS Seatbelt profile allowing reads, restricting writes to project_root and /dev."""
+    """Build a macOS Seatbelt profile allowing reads except sensitive dotdirs, restricting writes to project_root."""
     escaped_root = str(resolved_root).replace("\\", "\\\\").replace('"', '\\"')
+    escaped_hooks = (
+        str(resolved_root / ".git" / "hooks").replace("\\", "\\\\").replace('"', '\\"')
+    )
+    home = Path.home()
+    sensitive_reads = " ".join(
+        f'(subpath "{str(home / d).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}")'
+        for d in (".ssh", ".aws", ".gnupg")
+    )
     parts = [
         "(version 1)",
         "(allow default)",
         '(deny file-write* (subpath "/"))',
         f'(allow file-write* (subpath "{escaped_root}") (subpath "/dev"))',
+        f'(deny file-write* (subpath "{escaped_hooks}"))',
+        f"(deny file-read* {sensitive_reads})",
     ]
     if not allow_network:
         parts.append("(deny network*)")
@@ -39,12 +49,15 @@ def run_sandboxed(
     cmd: list[str],
     *,
     allow_network: bool = False,
+    require_sandbox: bool = False,
 ) -> dict[str, Any]:
     """Run a command inside an OS sandbox when available, with a secret-stripped environment."""
     if not cmd:
         raise ValueError("cmd must be non-empty")
     resolved_root = project_root.resolve()
     backend = detect_sandbox_backend()
+    if require_sandbox and backend is None:
+        raise RuntimeError("No OS sandbox backend available.")
 
     if backend == "sandbox-exec":
         profile = _seatbelt_profile(resolved_root, allow_network=allow_network)
@@ -58,11 +71,18 @@ def run_sandboxed(
             "--bind",
             str(resolved_root),
             str(resolved_root),
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
         ]
+        hooks_dir = resolved_root / ".git" / "hooks"
+        if hooks_dir.exists():
+            exec_cmd.extend(["--ro-bind", str(hooks_dir), str(hooks_dir)])
+        exec_cmd.extend(
+            [
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+            ]
+        )
         if not allow_network:
             exec_cmd.append("--unshare-net")
         exec_cmd.extend(["--", *cmd])
@@ -81,6 +101,7 @@ def run_sandboxed(
         "ok": proc.returncode == 0,
         "returncode": proc.returncode,
         "backend": backend,
+        "sandboxed": backend is not None,
         "allow_network": allow_network,
         "stdout": proc.stdout,
         "stderr": proc.stderr,

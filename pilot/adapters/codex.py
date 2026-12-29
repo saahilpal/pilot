@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -22,11 +23,28 @@ class CodexAdapter(AppAdapter):
 
     def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
         tool_name = str(payload.get("tool") or payload.get("tool_name") or "")
-        args = payload.get("arguments") or payload.get("input") or {}
+        raw_args = payload.get("arguments") or payload.get("input") or {}
+        args = raw_args if isinstance(raw_args, dict) else {}
         paths: list[str] = []
         for key in ("path", "file_path", "file"):
             if args.get(key):
                 paths.append(str(args[key]))
+        if tool_name == "apply_patch" and not paths:
+            patch_text = str(
+                args.get("patch")
+                or args.get("input")
+                or args.get("content")
+                or payload.get("patch")
+                or (raw_args if isinstance(raw_args, str) else "")
+                or ""
+            )
+            for match in re.findall(
+                r"^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$",
+                patch_text,
+                re.MULTILINE,
+            ):
+                if match not in paths:
+                    paths.append(match)
         command = str(args.get("command") or payload.get("command") or "")
         agent_name = str(payload.get("agent") or payload.get("agent_name") or "main")
         return HookEvent(

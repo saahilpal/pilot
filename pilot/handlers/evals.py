@@ -45,7 +45,7 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     except json.JSONDecodeError as exc:
         sys.stderr.write(f"Invalid hook JSON payload (fail-closed): {exc}\n")
         return 2
-    if args.user_prompt or payload.get("hook_event_name") == "UserPromptSubmit":
+    if args.user_prompt:
         ctx = process_user_prompt_hook(
             root, agent_dir, str(payload.get("prompt") or "")
         )
