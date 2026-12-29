@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from pilot import session
 from pilot.commands import dispatch_slash_command
 from pilot.git_ops import (
     build_intent_diff_preview,
@@ -15,7 +16,6 @@ from pilot.git_ops import (
 from pilot.handlers import auto_checkpoint, emit
 from pilot.installer import detect_apps, install_apps
 from pilot.sandbox import handle_sandbox_command
-from pilot.session import record_setup_choice, session_end, session_start, setup_auto
 from pilot.state_machine import start_new_cycle
 from pilot.storage import compact_jsonl, project_lock, read_json, write_json_atomic
 
@@ -123,6 +123,7 @@ def dispatch_ops_command(
             no_global=args.no_global,
             fallback_generic=args.fallback_generic,
         )
+        res["welcome_guide"] = session.WELCOME_GUIDE
         emit(
             "install",
             True,
@@ -138,7 +139,7 @@ def dispatch_ops_command(
             no_global=args.no_global,
             fallback_generic=args.fallback_generic,
         )
-        setup_state = setup_auto(
+        setup_state = session.setup_auto(
             root,
             use_case=getattr(args, "use_case", None),
             profile=getattr(args, "profile", "core"),
@@ -146,7 +147,11 @@ def dispatch_ops_command(
         emit(
             "init",
             True,
-            {"install": install_res, "setup": setup_state},
+            {
+                "install": install_res,
+                "setup": setup_state,
+                "welcome_guide": session.WELCOME_GUIDE,
+            },
             as_json=as_json,
             next_action="Run `pilot doctor` or `pilot status`",
         )
@@ -155,14 +160,12 @@ def dispatch_ops_command(
         return handle_sandbox_command(
             root, args.cmd, allow_network=bool(args.allow_network), as_json=as_json
         )
-    if cmd == "sandbox":
-        return handle_sandbox_command(root, args.cmd, allow_network=bool(args.allow_network), as_json=as_json)
     if cmd == "setup":
         if args.auto:
             emit(
                 "setup",
                 True,
-                setup_auto(root, use_case=args.use_case),
+                session.setup_auto(root, use_case=args.use_case),
                 as_json=as_json,
                 next_action="Run `pilot status` or `pilot doctor`",
             )
@@ -171,7 +174,7 @@ def dispatch_ops_command(
             emit(
                 "setup",
                 True,
-                record_setup_choice(
+                session.record_setup_choice(
                     root,
                     accepted=True,
                     repo_type=args.repo_type,
@@ -184,7 +187,7 @@ def dispatch_ops_command(
             emit(
                 "setup",
                 True,
-                record_setup_choice(root, accepted=False),
+                session.record_setup_choice(root, accepted=False),
                 as_json=as_json,
             )
             return 0
@@ -210,7 +213,7 @@ def dispatch_ops_command(
         )
     if cmd == "session":
         if args.session_command == "start":
-            res = session_start(root, smoke_cmd=args.smoke)
+            res = session.session_start(root, smoke_cmd=args.smoke)
             emit(
                 "session",
                 bool(res.get("ok")),
@@ -219,7 +222,7 @@ def dispatch_ops_command(
             )
             return 0 if res.get("ok") else 1
         if args.session_command == "end":
-            path = session_end(root, args.summary)
+            path = session.session_end(root, args.summary)
             emit("session", True, {"progress_path": str(path), "summary": args.summary})
             return 0
     if cmd == "worktree":

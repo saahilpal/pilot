@@ -39,6 +39,21 @@ pilot doctor
 
 ---
 
+## Intro & How to Talk to Pilot
+
+Once you install Pilot and run `pilot init`, open your AI coding chat as usual. Every message routes to **Maya** (PM) and **Sam** (EM), who coordinate the 15-role engineering team behind the scenes—so you never need to run Pilot CLI commands yourself.
+
+- **Talk naturally** — State your goal in plain English:
+  - `"Build a REST API for invoices"`
+  - `"Fix the failing login test"`
+  - `"Audit security before release"`
+- **Or use `/pilot` chat commands** — Jump directly to any workflow stage:
+  - `/pilot setup` · `/pilot status` · `/pilot plan` · `/pilot build` · `/pilot qa` · `/pilot red` · `/pilot help`
+- **Approve design docs in chat** — Say `"approve all 4 docs"` to unlock implementation (only you can approve; agents are blocked by hook enforcement).
+- **Say `"idk"` when unsure** — During discovery, Pilot explains the trade-offs and recommends a default option so you never get stuck.
+
+---
+
 ## Why Raw Coding Agents Fail vs. The Pilot Software Factory
 
 | Failure Mode in Raw Agents | How Pilot Enforces Determinism |

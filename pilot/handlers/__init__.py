@@ -42,6 +42,10 @@ def emit(
         for k, v in data.items():
             if isinstance(v, (dict, list)):
                 sys.stdout.write(f"  {k}: {json.dumps(v)}\n")
+            elif isinstance(v, str) and "\n" in v:
+                sys.stdout.write(f"  {k}:\n")
+                for line in v.splitlines():
+                    sys.stdout.write(f"    {line}\n")
             else:
                 sys.stdout.write(f"  {k}: {v}\n")
     elif data is not None:

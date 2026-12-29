@@ -36,6 +36,18 @@ _RESEARCH_PROMPT_KEYWORDS = (
 )
 _TEST_PROMPT_KEYWORDS = ("test", "qa", "verify", "pytest", "unittest", "coverage")
 
+WELCOME_GUIDE = (
+    "Pilot runs a 15-role AI engineering team led by Maya (PM) and Sam (EM).\n"
+    "How to talk in chat: just talk naturally (every message routes to Maya), "
+    "or use /pilot help, /pilot setup, /pilot status, /pilot plan, /pilot build, "
+    '/pilot qa, /pilot red, and "approve all 4 docs".'
+)
+
+
+def build_welcome_guide() -> str:
+    """Return the compact, screen-reader-friendly Pilot welcome and chat guide."""
+    return WELCOME_GUIDE
+
 
 def _read_git_log(repo_root: Path, max_count: int = 5) -> list[str]:
     """Return recent git log lines, or an empty list if unavailable."""
@@ -236,6 +248,8 @@ def build_prompt_context(
         "Orchestrator: Maya (delegate to specialists; never write source directly as Maya)",
         f"RecommendedAgent: {_recommend_agent_for_prompt(agent_dir, prompt_text)}",
     ]
+    if not state.get("setup_done"):
+        parts.append(WELCOME_GUIDE)
 
     skill_query = prompt_text.strip() or str(state.get("detected_stack") or "pilot")
     skill_dirs = [
