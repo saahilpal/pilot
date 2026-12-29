@@ -48,8 +48,14 @@ class ClaudeAdapter(AppAdapter):
         hook_cmd = f"{python_cmd} -m pilot.cli hook --app claude"
         post_cmd = f"{python_cmd} -m pilot.cli hook --app claude --post"
         prompt_cmd = f"{python_cmd} -m pilot.cli hook --app claude --user-prompt"
+        session_cmd = f"{python_cmd} -m pilot.cli hook --app claude --session-start"
         settings = {
             "hooks": {
+                "SessionStart": [
+                    {
+                        "hooks": [{"type": "command", "command": session_cmd}],
+                    }
+                ],
                 "UserPromptSubmit": [
                     {
                         "hooks": [{"type": "command", "command": prompt_cmd}],
@@ -58,7 +64,13 @@ class ClaudeAdapter(AppAdapter):
                 "PreToolUse": [
                     {
                         "matcher": ".*",
-                        "hooks": [{"type": "command", "command": hook_cmd}],
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": hook_cmd,
+                                "onFailure": "block",
+                            }
+                        ],
                     }
                 ],
                 "PostToolUse": [
@@ -71,19 +83,24 @@ class ClaudeAdapter(AppAdapter):
         }
         instructions = (
             "# Pilot (Claude Code)\n\n"
+            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Never run `pilot approve`. Only the user approves.\n"
             "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
             "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
-        from pilot.commands import SLASH_COMMANDS, render_slash_command_markdown
+        from pilot.commands import (
+            PILOT_CHAT_COMMANDS,
+            SLASH_COMMANDS,
+            render_slash_command_markdown,
+        )
 
         files: dict[Path, str] = {
             project_root / ".claude" / "settings.json": json.dumps(settings, indent=2)
             + "\n",
             project_root / "CLAUDE.md": instructions,
         }
-        for cmd in SLASH_COMMANDS:
+        for cmd in dict.fromkeys([*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS]):
             files[project_root / ".claude" / "commands" / f"{cmd}.md"] = (
                 render_slash_command_markdown(cmd)
             )

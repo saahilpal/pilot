@@ -314,6 +314,8 @@ def parse_skill_frontmatter(
     description = ""
     tags: list[str] = []
     in_tags_list = False
+    in_desc_block = False
+    desc_lines: list[str] = []
 
     with skill_md_path.open("r", encoding="utf-8", errors="replace") as fh:
         first = fh.readline()
@@ -322,6 +324,13 @@ def parse_skill_frontmatter(
                 stripped = line.strip()
                 if stripped == "---":
                     break
+                if in_desc_block:
+                    if line[:1] in (" ", "\t") or not stripped:
+                        if stripped:
+                            desc_lines.append(stripped)
+                        continue
+                    description = " ".join(desc_lines)
+                    in_desc_block = False
                 if in_tags_list and stripped.startswith("- "):
                     val = stripped[2:].strip().strip("'\"")
                     if val:
@@ -336,12 +345,19 @@ def parse_skill_frontmatter(
                 if key == "name" and val:
                     name = val
                 elif key == "description":
-                    description = val
+                    if val in (">-", ">", "|", "|-"):
+                        in_desc_block = True
+                        desc_lines = []
+                    else:
+                        description = val
                 elif key == "tags":
                     if val:
                         tags = _parse_frontmatter_tags(val)
                     else:
                         in_tags_list = True
+
+    if in_desc_block and desc_lines:
+        description = " ".join(desc_lines)
 
     return {
         "name": name,
@@ -494,3 +510,56 @@ def switch_skills_for_task(
             dropped.append(entry)
 
     return {"selected": selected, "dropped": dropped, "total_bytes": total_bytes}
+
+
+def hydrate_repo_skills(
+    repo_root: Path,
+    *,
+    global_dir: Path | None = None,
+    task_text: str = "",
+    stack: str = "",
+    max_skills: int = 6,
+) -> list[str]:
+    """Copy core + stack/task-matched skills from global_dir/skills to repo .agents/skills/."""
+    base_global = global_dir if global_dir is not None else (Path.home() / ".agent")
+    global_skills_dir = base_global / "skills"
+    if not global_skills_dir.is_dir():
+        return []
+
+    catalog = build_skill_catalog([global_skills_dir])
+    by_name = {entry["name"]: entry for entry in catalog}
+    selected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for core_name in ("pilot-company", "anti-sycophancy", "deslop", "ponytail"):
+        if len(selected) >= max_skills:
+            break
+        if core_name in by_name and core_name not in seen:
+            selected.append(by_name[core_name])
+            seen.add(core_name)
+
+    query = f"{stack} {task_text}".strip()
+    if query and len(selected) < max_skills:
+        for match in find_skills(query, [global_skills_dir], limit=max_skills):
+            if len(selected) >= max_skills:
+                break
+            mname = str(match["name"])
+            if mname in by_name and mname not in seen:
+                selected.append(by_name[mname])
+                seen.add(mname)
+
+    lock_path = repo_root / ".agent" / "skills.lock"
+    hydrated: list[str] = []
+    for entry in selected:
+        src_dir = Path(entry["path"]).parent
+        dst_dir = repo_root / ".agents" / "skills" / entry["name"]
+        _copy_dir_no_symlinks(src_dir, dst_dir)
+        record_skill_lock(
+            lock_path,
+            entry["name"],
+            repo="local:global",
+            commit="hydrated",
+            scan_ok=True,
+        )
+        hydrated.append(entry["name"])
+    return hydrated

@@ -20,6 +20,7 @@ from pilot.memory import (
 )
 from pilot.skills import (
     find_skills,
+    hydrate_repo_skills,
     install_skill_with_history,
     list_skills_by_team,
     rollback_skill,
@@ -107,6 +108,17 @@ def _handle_skills(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> 
             list_skills_by_team(default_skill_dirs(root)),
             as_json=as_json,
         )
+        return 0
+    if args.skills_command == "collect":
+        state = read_json(agent_dir / "state.json", {})
+        stack = getattr(args, "stack", "") or str(state.get("detected_stack") or "")
+        hydrated = hydrate_repo_skills(
+            root,
+            task_text=getattr(args, "task", ""),
+            stack=stack,
+            max_skills=getattr(args, "max_skills", 6),
+        )
+        emit("skills", True, {"hydrated": hydrated}, as_json=as_json)
         return 0
     return 0
 

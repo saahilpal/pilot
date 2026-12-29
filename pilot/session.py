@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -9,8 +10,29 @@ from typing import Any
 
 from pilot.memory import replay_relevant_episodes
 from pilot.security import build_clean_env
-from pilot.storage import project_lock, read_json, seal_state_files, write_json_atomic
+from pilot.skills import find_skills, hydrate_repo_skills
+from pilot.state_machine import REQUIRED_DOCS, record_user_approval
+from pilot.storage import (
+    append_event,
+    project_lock,
+    read_json,
+    seal_state_files,
+    write_json_atomic,
+)
 from pilot.synapse import build_ranked_repo_map
+
+_RESEARCH_PROMPT_KEYWORDS = (
+    "research",
+    "unknown",
+    "find",
+    "compare",
+    "best-practice",
+    "best practice",
+    "investigate",
+    "benchmark",
+    "alternatives",
+)
+_TEST_PROMPT_KEYWORDS = ("test", "qa", "verify", "pytest", "unittest", "coverage")
 
 
 def _read_git_log(repo_root: Path, max_count: int = 5) -> list[str]:
@@ -147,6 +169,7 @@ def setup_auto(
     *,
     use_case: str | None = None,
     profile: str = "core",
+    global_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Zero-friction Sara setup: auto-detect stack/repo_type and persist defaults."""
     detected_profile = auto_detect_repo_profile(repo_root)
@@ -165,7 +188,25 @@ def setup_auto(
             state["verify_commands"] = [detected_profile["suggested_verify"]]
         write_json_atomic(agent_dir / "state.json", state)
         seal_state_files(agent_dir)
-    return {**state, "repo_profile": detected_profile}
+    hydrated = hydrate_repo_skills(
+        repo_root,
+        global_dir=global_dir,
+        task_text=use_case or "",
+        stack=str(detected_profile["stack"]),
+    )
+    return {**state, "repo_profile": detected_profile, "hydrated_skills": hydrated}
+
+
+def _recommend_agent_for_prompt(agent_dir: Path, prompt_text: str) -> str:
+    """Return recommended specialist hint for prompt_text."""
+    low = prompt_text.lower()
+    experts_dir = agent_dir / "experts"
+    experts_empty = not experts_dir.is_dir() or not any(experts_dir.iterdir())
+    if any(kw in low for kw in _RESEARCH_PROMPT_KEYWORDS) or experts_empty:
+        return "researcher"
+    if any(kw in low for kw in _TEST_PROMPT_KEYWORDS):
+        return "tester"
+    return "builder"
 
 
 def build_prompt_context(
@@ -173,13 +214,29 @@ def build_prompt_context(
     prompt_text: str,
     max_bytes: int = 2048,
 ) -> str:
-    """Build a compact (<2 KB) prompt context with phase, writer, episodes, and repo map."""
+    """Build a compact (<2 KB) prompt context with orchestrator, agent hint, skills, and repo map."""
     agent_dir = project_root / ".agent"
     state = read_json(agent_dir / "state.json", {})
     phase = state.get("phase") or "unknown"
     writer = state.get("single_writer_owner") or "none"
 
-    parts = [f"Phase: {phase} | Writer: {writer}"]
+    parts = [
+        f"Phase: {phase} | Writer: {writer}",
+        "Orchestrator: Maya (delegate to specialists; never write source directly as Maya)",
+        f"RecommendedAgent: {_recommend_agent_for_prompt(agent_dir, prompt_text)}",
+    ]
+
+    skill_query = prompt_text.strip() or str(state.get("detected_stack") or "pilot")
+    skill_dirs = [
+        project_root / ".agents" / "skills",
+        project_root / "skills",
+        Path.home() / ".agent" / "skills",
+        Path(__file__).resolve().parent / "data" / "skills",
+    ]
+    matched_skills = find_skills(skill_query, skill_dirs, limit=3)
+    if matched_skills:
+        skill_items = ", ".join(f"{m['name']} ({m['path']})" for m in matched_skills)
+        parts.append(f"Skills: {skill_items}")
 
     episodes = replay_relevant_episodes(agent_dir, prompt_text, limit=2)
     if episodes:
@@ -198,6 +255,55 @@ def build_prompt_context(
     encoded = ctx.encode("utf-8")
     if len(encoded) > max_bytes:
         ctx = encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+    return ctx
+
+
+def process_user_prompt_hook(
+    root: Path, agent_dir: Path, prompt_text: str
+) -> str:
+    """Process UserPromptSubmit approvals, slash commands, and prompt context."""
+    low = prompt_text.lower()
+    negated = any(
+        neg in low
+        for neg in (
+            "do not approve",
+            "don't approve",
+            "dont approve",
+            "not approve",
+            "never approve",
+        )
+    )
+    if not negated:
+        if "approve all 4 docs" in low or "approve all docs" in low:
+            targets = list(REQUIRED_DOCS)
+        elif "approve" in low:
+            targets = [doc for doc in REQUIRED_DOCS if doc in low]
+        else:
+            targets = []
+        approved = [
+            doc
+            for doc in targets
+            if (agent_dir / "docs" / doc).is_file()
+            and record_user_approval(agent_dir, doc)
+        ]
+        if approved:
+            run_id = read_json(agent_dir / "state.json", {}).get(
+                "active_run_id", "default"
+            )
+            append_event(
+                agent_dir, run_id, "user_prompt:approve", {"docs": approved}
+            )
+    ctx = build_prompt_context(root, prompt_text)
+    from pilot.commands import dispatch_slash_command, parse_chat_command
+
+    chat_cmd = parse_chat_command(prompt_text)
+    if chat_cmd:
+        try:
+            cmd_result = dispatch_slash_command(root, chat_cmd)
+            cmd_summary = json.dumps(cmd_result.get("data", {}))[:400]
+            ctx = f"Command /pilot {chat_cmd}: {cmd_summary}\n{ctx}".strip()
+        except Exception as exc:
+            ctx = f"Command /pilot {chat_cmd} error: {exc}\n{ctx}".strip()
     return ctx
 
 

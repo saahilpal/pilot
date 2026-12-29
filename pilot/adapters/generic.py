@@ -43,6 +43,7 @@ class GenericAdapter(AppAdapter):
     ) -> dict[Path, str]:
         agents_md = (
             "# Pilot (Generic AGENTS.md + SKILL.md)\n\n"
+            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
             "Note: This host has no native PreToolUse hooks; enforce Pilot rules via CLI:\n"
             f"- Check status: `{python_cmd} -m pilot.cli status`\n"
             f"- Run doctor: `{python_cmd} -m pilot.cli doctor`\n"

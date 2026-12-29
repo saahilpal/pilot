@@ -19,6 +19,7 @@ from pilot.storage import read_json, write_json_atomic
 
 SUPPORTED_APPS = ("claude", "codex", "agy")
 _INDEX_SRC = Path(__file__).resolve().parent / "data" / "index.toml"
+_SKILLS_SRC = Path(__file__).resolve().parent / "data" / "skills"
 
 
 def init_global_layout(global_dir: Path | None = None) -> Path:
@@ -38,6 +39,11 @@ def init_global_layout(global_dir: Path | None = None) -> Path:
         *(f"adapters/{app}" for app in SUPPORTED_APPS),
     ):
         (target / subdir).mkdir(parents=True, exist_ok=True)
+
+    if _SKILLS_SRC.is_dir():
+        shutil.copytree(
+            _SKILLS_SRC, target / "skills", dirs_exist_ok=True, symlinks=False
+        )
 
     lock_path = target / "skills.lock"
     if not lock_path.exists():
@@ -102,11 +108,19 @@ def detect_node() -> bool:
     return shutil.which("node") is not None
 
 
-def detect_apps(home_dir: Path | None = None, project_root: Path | None = None) -> list[str]:
+def detect_apps(
+    home_dir: Path | None = None,
+    project_root: Path | None = None,
+    *,
+    include_generic: bool = False,
+) -> list[str]:
     """Return list of detected supported host apps."""
     home = Path.home() if home_dir is None else home_dir
     proj = Path.cwd() if project_root is None else project_root
-    return [app for app in SUPPORTED_APPS if get_adapter(app).detect(home, proj)]
+    apps = [app for app in SUPPORTED_APPS if get_adapter(app).detect(home, proj)]
+    if include_generic and get_adapter("generic").detect(home, proj):
+        apps.append("generic")
+    return apps
 
 
 def install_apps(

@@ -340,19 +340,31 @@ _HANDLERS: dict[str, Callable[[Path], dict[str, Any]]] = {
 }
 
 
-def parse_chat_command(text: str) -> str | None:
-    """Parse '/pilot <cmd>', 'pilot <cmd>', or '/<cmd>' from chat text."""
+def parse_chat_command_with_args(text: str) -> tuple[str | None, str]:
+    """Parse '/pilot <cmd> <args>', 'pilot <cmd> <args>', or '/<cmd> <args>'."""
     raw = text.strip()
     if not raw:
-        return None
+        return None, ""
     low = raw.lower()
     if low.startswith("/pilot ") or low.startswith("pilot "):
-        cmd = low.split(None, 2)[1]
+        parts = raw.split(None, 2)
+        cmd = parts[1].lower() if len(parts) > 1 else ""
+        args = parts[2].strip() if len(parts) > 2 else ""
     elif low.startswith("/"):
-        cmd = low[1:].split(None, 1)[0]
+        parts = raw[1:].split(None, 1)
+        cmd = parts[0].lower() if parts else ""
+        args = parts[1].strip() if len(parts) > 1 else ""
     else:
-        return None
-    return cmd if cmd in _HANDLERS else None
+        return None, ""
+    if cmd not in _HANDLERS:
+        return None, ""
+    return cmd, args
+
+
+def parse_chat_command(text: str) -> str | None:
+    """Parse '/pilot <cmd>', 'pilot <cmd>', or '/<cmd>' from chat text."""
+    cmd, _ = parse_chat_command_with_args(text)
+    return cmd
 
 
 def dispatch_slash_command(root: Path, name: str) -> dict[str, Any]:

@@ -18,53 +18,37 @@ from pilot.evals import (
 )
 from pilot.handlers import default_skill_dirs, emit
 from pilot.security import evaluate_hook_policy, run_post_tool_sensors
-from pilot.session import build_prompt_context
+from pilot.session import build_prompt_context, process_user_prompt_hook
 from pilot.slop import remove_ai_slop_in_file, scan_ai_slop
-from pilot.state_machine import REQUIRED_DOCS, record_user_approval
 from pilot.storage import append_event, read_json
 
 
 def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     if getattr(args, "session_start", False):
+        ctx = build_prompt_context(root, "")
         sys.stdout.write(
-            json.dumps({"additionalContext": build_prompt_context(root, "")}) + "\n"
+            json.dumps(
+                {
+                    "additionalContext": ctx,
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": ctx,
+                    },
+                }
+            )
+            + "\n"
         )
         return 0
     raw = sys.stdin.read().strip()
-    payload = json.loads(raw) if raw else {}
+    try:
+        payload = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        sys.stderr.write(f"Invalid hook JSON payload (fail-closed): {exc}\n")
+        return 2
     if args.user_prompt or payload.get("hook_event_name") == "UserPromptSubmit":
-        low = str(payload.get("prompt") or "").lower()
-        negated = any(
-            neg in low
-            for neg in (
-                "do not approve",
-                "don't approve",
-                "dont approve",
-                "not approve",
-                "never approve",
-            )
+        ctx = process_user_prompt_hook(
+            root, agent_dir, str(payload.get("prompt") or "")
         )
-        if not negated:
-            if "approve all 4 docs" in low or "approve all docs" in low:
-                targets = list(REQUIRED_DOCS)
-            elif "approve" in low:
-                targets = [doc for doc in REQUIRED_DOCS if doc in low]
-            else:
-                targets = []
-            approved = [
-                doc
-                for doc in targets
-                if (agent_dir / "docs" / doc).is_file()
-                and record_user_approval(agent_dir, doc)
-            ]
-            if approved:
-                run_id = read_json(agent_dir / "state.json", {}).get(
-                    "active_run_id", "default"
-                )
-                append_event(
-                    agent_dir, run_id, "user_prompt:approve", {"docs": approved}
-                )
-        ctx = build_prompt_context(root, str(payload.get("prompt") or ""))
         if ctx:
             sys.stdout.write(
                 json.dumps(
@@ -109,6 +93,18 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
         },
     )
     if not allowed:
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    }
+                }
+            )
+            + "\n"
+        )
         sys.stderr.write(f"{reason}\n")
         return 2
     return 0

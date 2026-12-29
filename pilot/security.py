@@ -53,7 +53,7 @@ _SHELL_SECRET_RE = re.compile(
     r"(?:^|[\s/\"'])\.env(?:\.(?!example\b)[a-zA-Z0-9_.-]+)?(?=$|[\s\"'])"
 )
 _SHELL_WRITE_RE = re.compile(
-    r"(?:>|>>|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\bpython\d*\b|\bnode\b|\bbash\b|\bsh\b|\bzsh\b|\bperl\b|\bruby\b)"
+    r"(?:>|>>|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\bpython\d*\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
 )
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),
@@ -179,20 +179,52 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             ):
                 return False, "Blocked shell access to secret path."
             if _SHELL_WRITE_RE.search(command):
+                norm_cmd = command.replace("\\", "/")
                 if any(Path(sf).name in command for sf in _PROTECTED_STATE_FILES):
                     return (
                         False,
                         "Blocked shell modification of protected .agent state file.",
                     )
-                if agent_name in (
-                    "main",
-                    "backend",
-                    "frontend",
-                    "debugger",
-                    "refactor",
-                    "ai_ml",
-                ) and "tests/" in command.replace("\\", "/"):
+                if (
+                    agent_name
+                    in (
+                        "main",
+                        "backend",
+                        "frontend",
+                        "debugger",
+                        "refactor",
+                        "ai_ml",
+                    )
+                    and "tests/" in norm_cmd
+                ):
                     return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
+                is_agent_doc_or_note = bool(
+                    re.search(
+                        r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:docs|notes)/",
+                        norm_cmd,
+                    )
+                )
+                if not is_agent_doc_or_note:
+                    state = read_json(project_root / ".agent" / "state.json", {})
+                    phase = state.get("phase", "Discover")
+                    if phase != "Build":
+                        return (
+                            False,
+                            f"Design freeze: shell writes are blocked in phase '{phase}' (must be Build).",
+                        )
+                    if "single_writer_owner" in state:
+                        owner = state.get("single_writer_owner")
+                        if not owner:
+                            return (
+                                False,
+                                "Single-writer lock required in Build; run 'pilot writer acquire <agent>' first.",
+                            )
+                        owner_resolved = resolve_specialist_name(str(owner))
+                        if raw_agent != owner and agent_name != owner_resolved:
+                            return (
+                                False,
+                                f"Single-writer lock held by '{owner}'; '{raw_agent}' cannot write via shell.",
+                            )
 
     for p in target_paths:
         if is_secret_path(p):

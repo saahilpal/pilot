@@ -45,8 +45,12 @@ class CodexAdapter(AppAdapter):
     ) -> dict[Path, str]:
         hook_cmd = f"{python_cmd} -m pilot.cli hook --app codex"
         post_cmd = f"{python_cmd} -m pilot.cli hook --app codex --post"
+        prompt_cmd = f"{python_cmd} -m pilot.cli hook --app codex --user-prompt"
+        session_cmd = f"{python_cmd} -m pilot.cli hook --app codex --session-start"
         hooks = {
             "hooks": {
+                "SessionStart": [{"command": session_cmd}],
+                "UserPromptSubmit": [{"command": prompt_cmd}],
                 "PreToolUse": [{"command": hook_cmd}],
                 "PostToolUse": [{"command": post_cmd}],
             }
@@ -54,11 +58,14 @@ class CodexAdapter(AppAdapter):
         config_toml = (
             "# Pilot Codex CLI hook configuration\n"
             "[hooks]\n"
+            f"SessionStart = [{json.dumps(session_cmd)}]\n"
+            f"UserPromptSubmit = [{json.dumps(prompt_cmd)}]\n"
             f"PreToolUse = [{json.dumps(hook_cmd)}]\n"
             f"PostToolUse = [{json.dumps(post_cmd)}]\n"
         )
         agents_md = (
             "# Pilot (Codex CLI)\n\n"
+            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
             "Only one agent writes source code at a time. Never edit `.agent/approvals.json`.\n"
             "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"

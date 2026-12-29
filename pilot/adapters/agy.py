@@ -55,6 +55,11 @@ class AgyAdapter(AppAdapter):
                 "PostToolUse": [
                     {"command": f"{python_cmd} -m pilot.cli hook --app agy --post"}
                 ],
+                "UserPromptSubmit": [
+                    {
+                        "command": f"{python_cmd} -m pilot.cli hook --app agy --user-prompt"
+                    }
+                ],
                 "SessionStart": [
                     {
                         "command": f"{python_cmd} -m pilot.cli hook --app agy --session-start"
@@ -62,16 +67,22 @@ class AgyAdapter(AppAdapter):
                 ],
             },
         }
-        from pilot.commands import SLASH_COMMANDS, render_slash_command_markdown
+        from pilot.commands import (
+            PILOT_CHAT_COMMANDS,
+            SLASH_COMMANDS,
+            render_slash_command_markdown,
+        )
 
         files: dict[Path, str] = {
             project_root / ".agents" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
             project_root / ".agents" / "skills" / "pilot" / "SKILL.md": (
                 "---\nname: pilot\ndescription: Pilot orchestration and chat commands.\n---\n\n"
-                "# Pilot\n\nUse `/pilot help|setup|status|plan|approve|build|fix|qa|red|docs|research|skills|expert|mcp|writer|retro|stop`.\n"
+                "# Pilot\n\n"
+                "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n\n"
+                "Use `/pilot help|setup|status|plan|approve|build|fix|qa|red|docs|research|skills|expert|mcp|writer|retro|stop`.\n"
             ),
         }
-        for cmd in SLASH_COMMANDS:
+        for cmd in dict.fromkeys([*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS]):
             files[project_root / ".agents" / "workflows" / f"{cmd}.md"] = (
                 render_slash_command_markdown(cmd)
             )

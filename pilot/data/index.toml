@@ -15,7 +15,7 @@ when = "Implementing backend or Python/API features"
 write_paths = ["src/", "pilot/", "api/"]
 effort = "medium"
 internet = false
-skills = ["clean-architecture", "tdd-blueprint", "deslop"]
+skills = ["python-design-patterns", "tdd", "deslop", "ponytail"]
 
 [agents.frontend]
 role = "UI components, styling, and client state"
@@ -23,7 +23,7 @@ when = "Building or fixing web/mobile UI"
 write_paths = ["src/ui/", "web/", "app/"]
 effort = "medium"
 internet = false
-skills = ["frontend-design", "impeccable", "accessibility-a11y", "deslop"]
+skills = ["frontend-design", "impeccable", "accessible-ui", "deslop"]
 
 [agents.database]
 role = "Schemas, migrations, and query tuning"
@@ -31,7 +31,7 @@ when = "Adding tables, indexes, or data migrations"
 write_paths = ["migrations/", "db/", "schema/"]
 effort = "medium"
 internet = false
-skills = ["sql-migrations"]
+skills = ["domain-modeling", "python-design-patterns"]
 
 [agents.security]
 role = "Threat modeling, auth, and secret hygiene"
@@ -39,7 +39,7 @@ when = "Reviewing auth, inputs, or risky handoffs"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["security-audit", "secrets-hygiene", "anti-sycophancy"]
+skills = ["find-bugs", "anti-sycophancy", "safe-release"]
 
 [agents.debugger]
 role = "Root-cause diagnosis from failing traces"
@@ -47,7 +47,7 @@ when = "When tests fail or behavior breaks"
 write_paths = ["src/", "pilot/"]
 effort = "medium"
 internet = false
-skills = ["debugging"]
+skills = ["diagnosing-bugs", "find-bugs"]
 
 [agents.tester]
 role = "Test-first acceptance and unit tests"
@@ -55,7 +55,7 @@ when = "Writing tests from acceptance criteria"
 write_paths = ["tests/"]
 effort = "medium"
 internet = false
-skills = ["tdd-blueprint", "verification-before-completion"]
+skills = ["tdd", "test-first-qa"]
 
 [agents.devops]
 role = "CI/CD, containers, and install scripts"
@@ -63,7 +63,7 @@ when = "Configuring builds, CI, or packaging"
 write_paths = [".github/", "Dockerfile", "pyproject.toml"]
 effort = "medium"
 internet = false
-skills = ["ci-cd-pipelines", "containers-deploy"]
+skills = ["safe-release", "handoff-protocol"]
 
 [agents.performance]
 role = "Latency, memory, and query profiling"
@@ -71,7 +71,7 @@ when = "Investigating slow paths or size budgets"
 write_paths = []
 effort = "medium"
 internet = false
-skills = ["performance-profiling"]
+skills = ["diagnosing-bugs", "python-design-patterns"]
 
 [agents.researcher]
 role = "Web research, domain experts, and skill discovery"
@@ -87,7 +87,7 @@ when = "Checking 4 docs or risky code handoffs"
 write_paths = []
 effort = "high"
 internet = false
-skills = ["review-diff", "deslop", "anti-sycophancy"]
+skills = ["find-bugs", "deslop", "anti-sycophancy", "ponytail"]
 
 [agents.docs]
 role = "Product, design, quality, and plan docs"
@@ -95,7 +95,7 @@ when = "Drafting or updating .agent/docs/"
 write_paths = [".agent/docs/", "README.md"]
 effort = "low"
 internet = false
-skills = ["concise-docs"]
+skills = ["concise-specs", "domain-modeling"]
 
 [agents.refactor]
 role = "Behavior-preserving cleanup and deduplication"
@@ -103,7 +103,7 @@ when = "Simplifying duplicated or complex code"
 write_paths = ["src/", "pilot/"]
 effort = "low"
 internet = false
-skills = ["refactoring", "clean-architecture", "deslop"]
+skills = ["ponytail", "python-design-patterns", "deslop"]
 
 [agents.ai_ml]
 role = "Prompts, evals, RAG, and model integration"
@@ -111,7 +111,7 @@ when = "Building LLM workflows or eval harnesses"
 write_paths = ["src/", "evals/"]
 effort = "medium"
 internet = false
-skills = ["prompt-engineering", "llm-evals"]
+skills = ["prompt-engineering-patterns", "llm-evaluation"]
 
 # 15-role Pilot Company (Section 3)
 [company.maya]

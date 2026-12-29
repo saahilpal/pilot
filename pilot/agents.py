@@ -48,13 +48,25 @@ def resolve_specialist_name(agent_name: str, index_path: Path | None = None) -> 
 
 
 def get_specialist(name: str, index_path: Path | None = None) -> dict[str, Any]:
-    """Lazy-load a single specialist definition by name."""
+    """Lazy-load a single specialist definition by specialist or company role name."""
+    low = name.strip().lower()
     roster = load_roster(index_path)
-    if name not in roster:
+    resolved = resolve_specialist_name(low, index_path)
+    if resolved not in roster:
         raise ValueError(f"Unknown specialist: {name}")
-    spec = dict(roster[name])
-    spec["name"] = name
+    spec = dict(roster[resolved])
+    spec["name"] = resolved
     spec["step_limit"] = DEFAULT_STEP_LIMIT
+    company = load_company_roster(index_path)
+    if low in company:
+        comp = company[low]
+        spec["company_name"] = low
+        if "write_paths" in comp:
+            spec["write_paths"] = list(comp["write_paths"])
+        if "skills" in comp:
+            spec["skills"] = list(
+                dict.fromkeys([*spec.get("skills", []), *comp["skills"]])
+            )
     return spec
 
 
@@ -92,11 +104,18 @@ def build_handoff_brief(
             limit=3,
         )
 
-    effective_skill_dirs = (
-        skill_dirs
-        if skill_dirs is not None
-        else ([project_root / "skills"] if project_root is not None else [])
+    data_skills = Path(__file__).resolve().parent / "data" / "skills"
+    default_dirs = (
+        [
+            project_root / ".agents" / "skills",
+            project_root / "skills",
+            base_global / "skills",
+            data_skills,
+        ]
+        if project_root is not None
+        else [base_global / "skills", data_skills]
     )
+    effective_skill_dirs = skill_dirs if skill_dirs is not None else default_dirs
     skill_paths: list[str] = []
     if effective_skill_dirs:
         from pilot.skills import switch_skills_for_task
