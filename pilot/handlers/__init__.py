@@ -102,6 +102,10 @@ def run_doctor(root: Path) -> dict[str, Any]:
             path.read_text(encoding="utf-8", errors="replace")
         )
 
+    def _has_agents(rel_dir: str, pattern: str) -> bool:
+        d = root / rel_dir
+        return d.is_dir() and any(d.glob(pattern))
+
     return {
         "initialized": (agent_dir / "state.json").is_file(),
         "python_ok": py_cmd is not None,
@@ -121,6 +125,11 @@ def run_doctor(root: Path) -> dict[str, Any]:
             "codex": _has_pilot_hook(root / ".codex" / "config.toml")
             or _has_pilot_hook(root / ".codex" / "hooks.json"),
             "agy": _has_pilot_hook(root / ".agents" / "hooks.json"),
+        },
+        "installed_agents": {
+            "claude": _has_agents(".claude/agents", "*.md"),
+            "codex": _has_agents(".codex/agents", "*.toml"),
+            "agy": _has_agents(".agents/agents", "*.md"),
         },
         "host_enforcement": {
             "claude": "hard hooks (UserPromptSubmit, PreToolUse, PostToolUse)",

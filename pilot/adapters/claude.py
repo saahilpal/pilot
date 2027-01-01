@@ -29,7 +29,10 @@ class ClaudeAdapter(AppAdapter):
                 paths.append(str(tool_input[key]))
         command = str(tool_input.get("command") or tool_input.get("CommandLine") or "")
         agent_name = str(
-            payload.get("subagent_type") or payload.get("agent_name") or "main"
+            payload.get("agent_type")
+            or payload.get("subagent_type")
+            or payload.get("agent_name")
+            or "main"
         )
         return HookEvent(
             app="claude",
@@ -50,11 +53,17 @@ class ClaudeAdapter(AppAdapter):
         post_cmd = f"{runner} hook --app claude --post"
         prompt_cmd = f"{runner} hook --app claude --user-prompt"
         session_cmd = f"{runner} hook --app claude --session-start"
+        subagent_cmd = f"{runner} hook --app claude --subagent-start"
         settings = {
             "hooks": {
                 "SessionStart": [
                     {
                         "hooks": [{"type": "command", "command": session_cmd}],
+                    }
+                ],
+                "SubagentStart": [
+                    {
+                        "hooks": [{"type": "command", "command": subagent_cmd}],
                     }
                 ],
                 "UserPromptSubmit": [
@@ -84,7 +93,7 @@ class ClaudeAdapter(AppAdapter):
         }
         instructions = (
             "# Pilot (Claude Code)\n\n"
-            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
+            "Every user message routes to Maya (orchestrator-only); delegate to pre-built `.claude/agents/<specialist>.md` agents.\n"
             "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship` (if `Ship`, run `pilot cycle new <ver>` first).\n"
             "Before coding: research unknowns, complete `.agent/docs/01..04`, wait for user `'approve all 4 docs'` (never run `pilot approve`).\n"
             "In Build: `pilot team brief --agent <role> ...`, `pilot writer acquire <specialist>`, edit, then `pilot verify`.\n"
@@ -92,17 +101,59 @@ class ClaudeAdapter(AppAdapter):
             "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
             "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
+        from pilot.agents import (
+            format_specialist_description,
+            load_roster,
+            render_host_agent_markdown,
+            specialist_aliases,
+        )
         from pilot.commands import (
             PILOT_CHAT_COMMANDS,
             SLASH_COMMANDS,
             render_slash_command_markdown,
         )
+        from pilot.skills import build_host_skill_files
 
         files: dict[Path, str] = {
             project_root / ".claude" / "settings.json": json.dumps(settings, indent=2)
             + "\n",
             project_root / "CLAUDE.md": instructions,
         }
+        aliases = specialist_aliases()
+        for name, spec in load_roster().items():
+            write_paths = list(spec.get("write_paths", []))
+            if not write_paths:
+                tools = ["Read", "Grep", "Glob"]
+                disallowed: list[str] | None = ["Write", "Edit"]
+            elif name == "researcher":
+                tools = [
+                    "Read",
+                    "Grep",
+                    "Glob",
+                    "Edit",
+                    "Write",
+                    "WebFetch",
+                    "WebSearch",
+                ]
+                disallowed = None
+            else:
+                tools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
+                disallowed = None
+            files[project_root / ".claude" / "agents" / f"{name}.md"] = (
+                render_host_agent_markdown(
+                    name,
+                    tools=tools,
+                    disallowed_tools=disallowed,
+                    model="inherit",
+                    skills=list(spec.get("skills", [])),
+                    description=format_specialist_description(
+                        name, spec, aliases.get(name)
+                    ),
+                    spec=spec,
+                    skill_path_prefix=".claude/skills",
+                )
+            )
+        files.update(build_host_skill_files(project_root / ".claude" / "skills"))
         for cmd in dict.fromkeys([*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS]):
             files[project_root / ".claude" / "commands" / f"{cmd}.md"] = (
                 render_slash_command_markdown(cmd)

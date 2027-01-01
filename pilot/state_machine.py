@@ -152,8 +152,28 @@ def transition_phase(
     return state
 
 
-def start_new_cycle(agent_dir: Path, version: str) -> dict[str, Any]:
-    """Reopen Discover for a new cycle once the current cycle is in Ship."""
+def mark_docs_reviewed(agent_dir: Path) -> dict[str, Any]:
+    """Verify all 4 required docs exist and mark docs_reviewed=True in state.json."""
+    ok, errors = verify_state_integrity(agent_dir)
+    if not ok:
+        raise ValueError("; ".join(errors))
+    docs_dir = agent_dir / "docs"
+    missing = [doc for doc in REQUIRED_DOCS if not (docs_dir / doc).is_file()]
+    if missing:
+        raise FileNotFoundError(f"Missing required doc(s): {', '.join(missing)}")
+    with project_lock(agent_dir):
+        state = read_json(agent_dir / "state.json", {})
+        state["docs_reviewed"] = True
+        write_json_atomic(agent_dir / "state.json", state)
+        if state.get("seal_required") or (agent_dir / ".state.seal.json").exists():
+            seal_state_files(agent_dir)
+    return state
+
+
+def start_new_cycle(
+    agent_dir: Path, version: str, *, patch: bool = False
+) -> dict[str, Any]:
+    """Reopen Discover (or Document for patch cycles) once the current cycle is in Ship."""
     ok, errors = verify_state_integrity(agent_dir)
     if not ok:
         raise ValueError("; ".join(errors))
@@ -164,10 +184,34 @@ def start_new_cycle(agent_dir: Path, version: str) -> dict[str, Any]:
             raise ValueError(
                 f"Cannot start new cycle from phase {current!r}; must be 'Ship'."
             )
-        state["phase"] = "Discover"
+        if patch:
+            missing_docs = [
+                doc for doc in REQUIRED_DOCS if not (agent_dir / "docs" / doc).is_file()
+            ]
+            if missing_docs:
+                raise ValueError(
+                    f"Patch cycle requires all 4 docs; missing: {', '.join(missing_docs)}"
+                )
+            decisions = read_json(agent_dir / "decisions.json", {"decisions": []}).get(
+                "decisions", []
+            )
+            if not any(d.get("status") == "decided" for d in decisions):
+                raise ValueError(
+                    "Patch cycle requires at least one decided entry in decisions.json."
+                )
+            open_decs = [d["id"] for d in decisions if d.get("status") == "open"]
+            if open_decs:
+                raise ValueError(
+                    f"Patch cycle blocked by open decisions: {', '.join(open_decs)}"
+                )
+            state["phase"] = "Document"
+            state["discover_topic_index"] = BASE_TOPICS_COUNT
+            state["extra_topics_approved"] = True
+        else:
+            state["phase"] = "Discover"
+            state["discover_topic_index"] = 0
+            state["extra_topics_approved"] = False
         state["cycle"] = version
-        state["discover_topic_index"] = 0
-        state["extra_topics_approved"] = False
         state["docs_reviewed"] = False
         state["seal_required"] = False
         write_json_atomic(agent_dir / "state.json", state)

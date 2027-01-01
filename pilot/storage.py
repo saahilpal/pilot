@@ -246,20 +246,45 @@ def _entry_digest(record_core: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _read_last_nonempty_line(log_path: Path, chunk_size: int = 8192) -> str | None:
+    """Read the last non-empty line from a file by seeking from EOF."""
+    if not log_path.is_file():
+        return None
+    with log_path.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        if size == 0:
+            return None
+        window = chunk_size
+        while True:
+            start = max(0, size - window)
+            fh.seek(start)
+            buf = fh.read(size - start)
+            stripped = buf.rstrip(b" \t\r\n")
+            if stripped:
+                if b"\n" in stripped:
+                    last_bytes = stripped.rsplit(b"\n", 1)[1]
+                    return last_bytes.decode("utf-8", errors="replace").strip()
+                if start == 0:
+                    return stripped.decode("utf-8", errors="replace").strip()
+            elif start == 0:
+                return None
+            window *= 2
+
+
 def append_event(agent_dir: Path, run_id: str, event_type: str, details: dict[str, Any]) -> Path:
     """Append a hash-chained structured JSONL event with secrets and forbidden keys stripped."""
     log_path = agent_dir / "runs" / run_id / "events.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(log_path.with_suffix(".lock")):
         prev_sha = "0" * 64
-        if log_path.is_file():
-            lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-            if lines:
-                try:
-                    last = json.loads(lines[-1])
-                    prev_sha = str(last.get("entry_sha256") or prev_sha)
-                except json.JSONDecodeError:
-                    pass
+        last_line = _read_last_nonempty_line(log_path)
+        if last_line:
+            try:
+                last = json.loads(last_line)
+                prev_sha = str(last.get("entry_sha256") or prev_sha)
+            except json.JSONDecodeError:
+                pass
         core = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "event": event_type,

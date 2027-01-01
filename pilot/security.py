@@ -187,6 +187,15 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                         False,
                         "Blocked shell modification of protected .agent state file.",
                     )
+                if any(
+                    tok in norm_cmd
+                    for tok in (
+                        *_HOOK_CONFIG_PATHS,
+                        *_PROTECTED_HOST_PREFIXES,
+                        *_PROTECTED_HOST_FILES,
+                    )
+                ):
+                    return False, "Blocked shell modification of protected host config."
                 if (
                     agent_name
                     in (
@@ -275,12 +284,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 "/.agent/vault/" in f"/{norm}" or norm.startswith(".agent/vault/")
             ):
                 return False, f"Only 'mike' may access vault path: {p}"
-            if any(
-                norm == h or norm.endswith(f"/{h}") for h in _HOOK_CONFIG_PATHS
-            ) or any(
-                f"/{prefix}" in f"/{norm}"
-                for prefix in (".claude/", ".codex/", ".agents/hooks")
-            ):
+            if _is_protected_host_path(norm):
                 return False, f"Agents cannot modify host hook config: {p}"
             if agent_name == "main" and (
                 norm == "tests" or norm.startswith("tests/") or "/tests/" in norm
@@ -388,6 +392,26 @@ _HOOK_CONFIG_PATHS = (
     ".codex/hooks.json",
     ".agents/hooks.json",
 )
+_PROTECTED_HOST_PREFIXES = (
+    ".claude/",
+    ".codex/",
+    ".agents/hooks",
+    ".agents/agents/",
+    ".agents/rules/",
+    ".agents/workflows/",
+)
+_PROTECTED_HOST_FILES = ("CLAUDE.md", "AGENTS.md")
+
+
+def _is_protected_host_path(norm_path: str) -> bool:
+    return (
+        any(norm_path == h or norm_path.endswith(f"/{h}") for h in _HOOK_CONFIG_PATHS)
+        or any(f"/{prefix}" in f"/{norm_path}" for prefix in _PROTECTED_HOST_PREFIXES)
+        or any(
+            norm_path == hf or norm_path.endswith(f"/{hf}")
+            for hf in _PROTECTED_HOST_FILES
+        )
+    )
 
 
 def run_post_tool_sensors(project_root: Path, event: dict[str, Any]) -> list[str]:

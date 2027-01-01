@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -55,3 +56,50 @@ def read_latest_checkpoint(agent_dir: Path) -> dict[str, Any] | None:
     if not run_id:
         return None
     return read_json(agent_dir / "runs" / run_id / "checkpoint.json", None)
+
+
+def has_verify_pass_since_write(agent_dir: Path, state: dict[str, Any]) -> bool:
+    """Return True if a passing verify/checkpoint occurred with no subsequent allowed write."""
+    run_id = str(state.get("active_run_id") or "default")
+    ev_path = agent_dir / "runs" / run_id / "events.jsonl"
+    verified_clean = False
+    last_write_ts = ""
+    if ev_path.is_file():
+        with ev_path.open("rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - 65536))
+            raw = fh.read().decode("utf-8", errors="replace")
+        lines = raw.splitlines()[1:] if size > 65536 else raw.splitlines()
+        for ln in lines:
+            if not ln.strip():
+                continue
+            try:
+                ev = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            ev_name = str(ev.get("event") or "")
+            details = ev.get("details") or {}
+            if (
+                (ev_name in ("verify", "verify:pass") and details.get("ok") is True)
+                or ev_name == "verify:pass"
+                or (
+                    ev_name == "checkpoint"
+                    and "verify:pass" in str(details.get("step") or "")
+                )
+            ):
+                verified_clean = True
+            elif (
+                ev_name.startswith("hook:")
+                and not ev_name.endswith(":post")
+                and details.get("allowed") is True
+                and details.get("is_write") is True
+            ):
+                verified_clean = False
+                last_write_ts = str(ev.get("ts") or "")
+    if verified_clean:
+        return True
+    ckpt = read_json(agent_dir / "runs" / run_id / "checkpoint.json", {})
+    if isinstance(ckpt, dict) and "verify:pass" in str(ckpt.get("step") or ""):
+        return not last_write_ts or str(ckpt.get("updated_at") or "") > last_write_ts
+    return False

@@ -122,9 +122,15 @@ def dispatch_ops_command(
         )
         return 0
     if cmd == "cycle" and args.cycle_command == "new":
-        state = start_new_cycle(agent_dir, args.version)
-        auto_checkpoint(agent_dir, f"cycle:new:{args.version}", "Start Discover topics")
-        emit("cycle", True, state)
+        patch_mode = bool(getattr(args, "patch", False))
+        state = start_new_cycle(agent_dir, args.version, patch=patch_mode)
+        next_step = (
+            "Update docs if needed, run `pilot docs review`, then `pilot phase Approve`"
+            if patch_mode
+            else "Start Discover topics"
+        )
+        auto_checkpoint(agent_dir, f"cycle:new:{args.version}", next_step)
+        emit("cycle", True, state, as_json=as_json)
         return 0
     if cmd == "writer":
         return handle_writer(
@@ -142,11 +148,17 @@ def dispatch_ops_command(
                 bool(res.get("ok")),
                 res,
                 None if res.get("ok") else "Smoke check failed",
+                as_json=as_json,
             )
             return 0 if res.get("ok") else 1
         if args.session_command == "end":
             path = session.session_end(root, args.summary)
-            emit("session", True, {"progress_path": str(path), "summary": args.summary})
+            emit(
+                "session",
+                True,
+                {"progress_path": str(path), "summary": args.summary},
+                as_json=as_json,
+            )
             return 0
     if cmd == "worktree":
         wt_fn = {

@@ -126,14 +126,19 @@ def dispatch_evals_command(
         return 0
     if cmd == "team":
         if args.team_command == "brief":
+            shared_files = [
+                *(getattr(args, "files", None) or []),
+                *(getattr(args, "file_list", None) or []),
+            ] or None
             brief = build_handoff_brief(
                 args.agent,
                 objective=args.objective,
                 output_format=args.output_format,
+                shared_files=shared_files,
                 project_root=root,
                 skill_dirs=default_skill_dirs(root),
             )
-            emit("team", True, brief)
+            emit("team", True, brief, as_json=as_json)
             return 0
         if args.team_command == "guard":
             recent = [item.strip() for item in args.recent.split(",") if item.strip()]
@@ -143,6 +148,6 @@ def dispatch_evals_command(
                 action=args.action,
                 recent_actions=recent,
             )
-            emit("team", True, guard)
+            emit("team", True, guard, as_json=as_json)
             return 0
     return None

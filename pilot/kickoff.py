@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from pilot.state_machine import BASE_TOPICS_COUNT
 from pilot.storage import project_lock, read_json, regenerate_views, write_json_atomic
 
 _DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -115,5 +116,15 @@ def record_decision(
         }
         decisions.append(entry)
         write_json_atomic(agent_dir / "decisions.json", data)
+        if status == "decided":
+            state = read_json(agent_dir / "state.json", {})
+            if isinstance(state, dict) and state.get("phase") == "Discover":
+                decided_count = len(
+                    {d.get("topic") for d in decisions if d.get("status") == "decided"}
+                )
+                target_idx = min(BASE_TOPICS_COUNT, decided_count)
+                if int(state.get("discover_topic_index", 0) or 0) < target_idx:
+                    state["discover_topic_index"] = target_idx
+                    write_json_atomic(agent_dir / "state.json", state)
         regenerate_views(agent_dir)
     return entry

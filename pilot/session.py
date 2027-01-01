@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -151,7 +152,7 @@ def auto_detect_repo_profile(repo_root: Path) -> dict[str, Any]:
     if has_pyproject:
         stack = "python"
         suggested_verify = (
-            "python3 -m unittest discover -s tests -v"
+            "python3 -m unittest discover -s tests -q"
             if (repo_root / "tests").is_dir()
             else "pytest"
         )
@@ -242,16 +243,60 @@ _PHASE_PROCEDURES: dict[str, str] = {
 }
 
 
+_PROMPT_CACHE_FILE = ".prompt_cache.json"
+
+
+def _prompt_state_fingerprint(
+    project_root: Path, *, compute_repo_sha: bool = True
+) -> dict[str, Any]:
+    """Return current prompt-context state fingerprint."""
+    agent_dir = project_root / ".agent"
+    state = read_json(agent_dir / "state.json", {})
+    fp: dict[str, Any] = {
+        "phase": state.get("phase") or "unknown",
+        "writer": state.get("single_writer_owner") or "none",
+        "setup_done": bool(state.get("setup_done")),
+    }
+    if compute_repo_sha:
+        repo_map = build_ranked_repo_map(project_root, max_bytes=1024).strip()
+        fp["repo_map_sha"] = hashlib.sha256(repo_map.encode("utf-8")).hexdigest()[:16]
+    return fp
+
+
+def record_prompt_cache(
+    project_root: Path, repo_map: str | None = None
+) -> dict[str, Any]:
+    """Persist prompt-context fingerprint to .agent/.prompt_cache.json."""
+    agent_dir = project_root / ".agent"
+    fp = _prompt_state_fingerprint(project_root, compute_repo_sha=repo_map is None)
+    if repo_map is not None:
+        fp["repo_map_sha"] = hashlib.sha256(repo_map.encode("utf-8")).hexdigest()[:16]
+    write_json_atomic(agent_dir / _PROMPT_CACHE_FILE, fp)
+    return fp
+
+
 def build_prompt_context(
     project_root: Path,
     prompt_text: str,
     max_bytes: int = 2048,
+    *,
+    include_repo_map: bool = True,
+    include_welcome: bool = True,
+    compact_delta: bool = False,
 ) -> str:
-    """Build a compact (<2 KB) prompt context with orchestrator, agent hint, skills, and repo map."""
+    """Build a compact (<2 KB) prompt context or tiny (<250 B) delta when cached."""
     agent_dir = project_root / ".agent"
     state = read_json(agent_dir / "state.json", {})
     phase = state.get("phase") or "unknown"
     writer = state.get("single_writer_owner") or "none"
+    rec_agent = _recommend_agent_for_prompt(agent_dir, prompt_text)
+    if compact_delta:
+        delta = f"Phase: {phase} | Writer: {writer} | RecommendedAgent: {rec_agent}"
+        encoded_delta = delta.encode("utf-8")
+        if len(encoded_delta) > max_bytes:
+            return encoded_delta[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+        return delta
+
     procedure = _PHASE_PROCEDURES.get(
         phase, "follow Discover -> Document -> Approve -> Build -> Verify -> Ship"
     )
@@ -260,9 +305,9 @@ def build_prompt_context(
         f"Phase: {phase} | Writer: {writer}",
         f"Procedure: {procedure}",
         "Orchestrator: Maya (delegate to specialists; never write source directly as Maya)",
-        f"RecommendedAgent: {_recommend_agent_for_prompt(agent_dir, prompt_text)}",
+        f"RecommendedAgent: {rec_agent}",
     ]
-    if not state.get("setup_done"):
+    if include_welcome and not state.get("setup_done"):
         parts.append(WELCOME_GUIDE)
 
     skill_query = prompt_text.strip() or str(state.get("detected_stack") or "pilot")
@@ -286,9 +331,10 @@ def build_prompt_context(
             ep_lines.append(f"- {task}: {fix}")
         parts.append("\n".join(ep_lines))
 
-    repo_map = build_ranked_repo_map(project_root, max_bytes=1024).strip()
-    if repo_map:
-        parts.append(f"Repo map:\n{repo_map}")
+    if include_repo_map:
+        repo_map = build_ranked_repo_map(project_root, max_bytes=1024).strip()
+        if repo_map:
+            parts.append(f"Repo map:\n{repo_map}")
 
     ctx = "\n".join(parts)
     encoded = ctx.encode("utf-8")
@@ -297,10 +343,54 @@ def build_prompt_context(
     return ctx
 
 
+def build_session_start_context(root: Path) -> str:
+    """Build SessionStart context with full repo map and record .prompt_cache.json."""
+    meta = session_start(root)
+    parts = [build_prompt_context(root, "", include_repo_map=True)]
+    record_prompt_cache(root)
+    if meta.get("setup_prompt"):
+        parts.append(f"Setup: {meta['setup_prompt']}")
+    git_log = meta.get("git_log") or []
+    if git_log:
+        parts.append(f"Recent git: {git_log[0]}")
+    return "\n".join(p for p in parts if p)
+
+
+def build_subagent_start_context(root: Path, payload: dict[str, Any]) -> str:
+    """Build concise SubagentStart context for the resolved specialist."""
+    from pilot.agents import get_specialist, load_roster, resolve_specialist_name
+
+    agent_dir = root / ".agent"
+    state = read_json(agent_dir / "state.json", {})
+    phase = state.get("phase") or "unknown"
+    writer = state.get("single_writer_owner") or "none"
+    raw_name = str(
+        payload.get("agent_type")
+        or payload.get("subagent_type")
+        or payload.get("agent_name")
+        or "main"
+    ).strip()
+    resolved = resolve_specialist_name(raw_name)
+    if resolved in load_roster():
+        spec = get_specialist(raw_name)
+        write_paths = ", ".join(spec.get("write_paths", [])) or "(read-only)"
+        skills = ", ".join(spec.get("skills", [])) or "(none)"
+        return (
+            f"Specialist: {resolved} (requested: {raw_name}) | Role: {spec.get('role', '')}\n"
+            f"Phase: {phase} | Writer: {writer} | Write paths: {write_paths}\n"
+            f"Skills: {skills} | Memory: ~/.agent/agents/{resolved}/memory/\n"
+            "Contract: Follow 10-line handoff; acquire single-writer lock before source edits in Build; no stubs/TODOs."
+        )
+    return (
+        f"Agent: {raw_name} | Phase: {phase} | Writer: {writer}\n"
+        "Maya is orchestrator-only; delegate coding/research/QA to a specialist."
+    )
+
+
 def process_user_prompt_hook(
     root: Path, agent_dir: Path, prompt_text: str
 ) -> str:
-    """Process UserPromptSubmit approvals, slash commands, and prompt context."""
+    """Process UserPromptSubmit approvals, slash commands, and delta prompt context."""
     low = prompt_text.strip().lower()
     is_question = "?" in low
     negated = bool(
@@ -336,10 +426,40 @@ def process_user_prompt_hook(
             append_event(
                 agent_dir, run_id, "user_prompt:approve", {"docs": approved}
             )
-    ctx = build_prompt_context(root, prompt_text)
+
     from pilot.commands import dispatch_slash_command, parse_chat_command
 
     chat_cmd = parse_chat_command(prompt_text)
+    has_approve = "approve" in low
+    cache_path = agent_dir / _PROMPT_CACHE_FILE
+    cached: dict[str, Any] | None = None
+    if cache_path.is_file():
+        try:
+            loaded = read_json(cache_path, None)
+            if isinstance(loaded, dict):
+                cached = loaded
+        except (OSError, ValueError):
+            cached = None
+
+    cur_fp = _prompt_state_fingerprint(root, compute_repo_sha=False)
+    same_state = (
+        cached is not None
+        and cached.get("phase") == cur_fp["phase"]
+        and cached.get("writer") == cur_fp["writer"]
+        and bool(cached.get("setup_done")) == cur_fp["setup_done"]
+    )
+    if same_state and not chat_cmd and not has_approve:
+        ctx = build_prompt_context(
+            root,
+            prompt_text,
+            include_repo_map=False,
+            include_welcome=False,
+            compact_delta=True,
+        )
+    else:
+        ctx = build_prompt_context(root, prompt_text, include_repo_map=True)
+        record_prompt_cache(root)
+
     if chat_cmd:
         try:
             cmd_result = dispatch_slash_command(root, chat_cmd)

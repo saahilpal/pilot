@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import posixpath
 import tomllib
 from pathlib import Path
@@ -113,7 +114,7 @@ def build_handoff_brief(
         or [".agent/constitution.md", ".agent/decisions.json", ".agent/docs/README.md"]
     )
     base_global = global_dir if global_dir is not None else (Path.home() / ".agent")
-    private_memory_path = str(base_global / "agents" / specialist_name / "memory")
+    private_memory_path = str(base_global / "agents" / spec["name"] / "memory")
 
     state: dict[str, Any] = {}
     relevant_episodes: list[dict[str, Any]] = []
@@ -122,12 +123,21 @@ def build_handoff_brief(
         state = read_json(agent_dir / "state.json", {})
         from pilot.memory import replay_relevant_episodes
 
-        relevant_episodes = replay_relevant_episodes(
+        raw_episodes = replay_relevant_episodes(
             agent_dir,
             task_text or objective,
             files=shared_files,
             limit=3,
         )
+        relevant_episodes = [
+            {
+                "task": str(ep.get("task") or "")[:120],
+                "fix": " ".join(
+                    str(ep.get("fix_summary") or ep.get("fix") or "").split()
+                )[:120],
+            }
+            for ep in raw_episodes
+        ]
 
     data_skills = Path(__file__).resolve().parent / "data" / "skills"
     default_dirs = (
@@ -196,6 +206,106 @@ def render_agent_md(name: str) -> str:
         f"- **Internet access**: {bool(spec.get('internet', False))}\n"
         f"- **Private memory path**: `~/.agent/agents/{name}/memory/`\n"
     )
+
+
+def specialist_aliases(index_path: Path | None = None) -> dict[str, list[str]]:
+    """Map each specialist key to its non-orchestrator company alias names."""
+    aliases: dict[str, list[str]] = {}
+    for cname, comp in load_company_roster(index_path).items():
+        if comp.get("orchestrator_only", False):
+            continue
+        spec_name = str(comp.get("specialist") or "").strip().lower()
+        if spec_name:
+            aliases.setdefault(spec_name, []).append(cname)
+    return aliases
+
+
+def format_specialist_description(
+    name: str, spec: dict[str, Any], aliases: list[str] | None = None
+) -> str:
+    """Format specialist description including company aliases for host routing."""
+    role = str(spec.get("role") or name).strip()
+    when = str(spec.get("when") or "").strip()
+    base = f"{role}. Use when: {when}" if when else role
+    if aliases:
+        return f"{base} (Aliases: {', '.join(aliases)})"
+    return base
+
+
+def specialist_contract_lines(
+    name: str,
+    spec: dict[str, Any] | None = None,
+    *,
+    skill_path_prefix: str | None = None,
+) -> list[str]:
+    """Return standing role contract lines for host agent definitions."""
+    info = get_specialist(name) if spec is None else spec
+    write_paths = ", ".join(info.get("write_paths", [])) or "(read-only)"
+    skills = [str(s) for s in info.get("skills", [])]
+    lines = [
+        f"Role: {info.get('role', name)}",
+        f"Write paths: {write_paths}",
+        f"Internet allowed: {bool(info.get('internet', False))}",
+        f"Private memory path: ~/.agent/agents/{name}/memory/",
+    ]
+    if skills:
+        if skill_path_prefix:
+            refs = ", ".join(f"{skill_path_prefix}/{s}/SKILL.md" for s in skills)
+            lines.append(f"Skills: {refs}")
+        else:
+            lines.append(f"Skills: {', '.join(skills)}")
+    lines.append("Rules:")
+    lines.extend(f"- {rule}" for rule in ANTI_SLOP_RULES)
+    return lines
+
+
+def render_host_agent_markdown(
+    name: str,
+    *,
+    tools: list[str],
+    skills: list[str],
+    description: str,
+    disallowed_tools: list[str] | None = None,
+    model: str | None = None,
+    subagent: bool | None = None,
+    main_agent: bool | None = None,
+    spec: dict[str, Any] | None = None,
+    skill_path_prefix: str | None = None,
+) -> str:
+    """Render host-native Markdown agent definition with YAML frontmatter."""
+    fm = [
+        "---",
+        f"name: {name}",
+        f"description: {json.dumps(description)}",
+    ]
+    if subagent is not None:
+        fm.append(f"subagent: {'true' if subagent else 'false'}")
+    if main_agent is not None:
+        fm.append(f"mainAgent: {'true' if main_agent else 'false'}")
+    fm.append(f"tools: {json.dumps(tools)}")
+    if disallowed_tools:
+        fm.append(f"disallowedTools: {json.dumps(disallowed_tools)}")
+    if model:
+        fm.append(f"model: {model}")
+    fm.append(f"skills: {json.dumps(skills)}")
+    fm.append("---")
+
+    body_lines = [f"# Agent: {name}", ""]
+    if spec is not None:
+        body_lines.extend(
+            specialist_contract_lines(name, spec, skill_path_prefix=skill_path_prefix)
+        )
+    else:
+        body_lines.extend(
+            [
+                f"Role: {description}",
+                "Orchestrator-only: route every user message through Maya and delegate coding/research/QA to specialists.",
+                f"Private memory path: ~/.agent/agents/{name}/memory/",
+                "Rules:",
+                *(f"- {rule}" for rule in ANTI_SLOP_RULES),
+            ]
+        )
+    return "\n".join([*fm, "", *body_lines]) + "\n"
 
 
 def validate_skill_for_agent(agent_name: str, skill_name: str) -> bool:

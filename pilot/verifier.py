@@ -14,6 +14,7 @@ from pilot.sandbox import detect_sandbox_backend, run_sandboxed
 from pilot.security import build_clean_env
 from pilot.slop import scan_ai_slop
 from pilot.storage import (
+    append_event,
     project_lock,
     read_json,
     regenerate_views,
@@ -50,6 +51,18 @@ def check_protected_tests_intact(
         if actual != expected_sha:
             violations.append(f"Protected test modified: {rel}")
     return violations
+
+
+def _strip_verbose_ok_lines(text: str, threshold: int = 1200) -> str:
+    """Strip verbose '... ok' pass lines when output exceeds threshold so failures stay in tail."""
+    if len(text) <= threshold:
+        return text
+    kept = [
+        line
+        for line in text.splitlines(keepends=True)
+        if not line.rstrip("\r\n").endswith("... ok")
+    ]
+    return "".join(kept)
 
 
 def run_verifier(
@@ -98,14 +111,16 @@ def run_verifier(
             stderr = proc.stderr
         if not ok:
             all_ok = False
+        clean_stdout = _strip_verbose_ok_lines(stdout)
+        clean_stderr = _strip_verbose_ok_lines(stderr)
         results.append(
             {
                 "command": cmd,
                 "returncode": returncode,
                 "ok": ok,
                 "sandboxed": use_os_sandbox,
-                "stdout": stdout[-2000:],
-                "stderr": stderr[-2000:],
+                "stdout": clean_stdout[-2000:],
+                "stderr": clean_stderr[-2000:],
             }
         )
 
@@ -172,6 +187,13 @@ def run_verifier(
             )
         else:
             promote_recent_failure_episode(agent_dir, files=changed_files)
+        run_id = state.get("active_run_id") or "default"
+        append_event(
+            agent_dir,
+            str(run_id),
+            "verify",
+            {"ok": all_ok, "status": new_status},
+        )
 
     return {
         "ok": all_ok,

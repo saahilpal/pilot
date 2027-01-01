@@ -255,6 +255,14 @@ def replay_relevant_episodes(
 
     with project_lock(agent_dir):
         episodes = _read_episodes_unlocked(ep_path)
+    episodes = [
+        ep
+        for ep in episodes
+        if not (
+            ep.get("superseded")
+            or (not ep.get("verified") and ep.get("fix_summary") == "pending")
+        )
+    ]
     if not episodes:
         return []
 
@@ -316,7 +324,7 @@ def promote_recent_failure_episode(
             ep = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if ep.get("verified") is False:
+        if ep.get("verified") is False and not ep.get("superseded"):
             last_unverified = ep
         elif ep.get("verified") is True:
             last_unverified = None
@@ -331,7 +339,7 @@ def promote_recent_failure_episode(
     if any(phrase in episode_text for phrase in _UNSAFE_PROMOTION_PHRASES):
         return None
 
-    return record_episode(
+    promoted = record_episode(
         agent_dir,
         task=str(last_unverified.get("task") or "verify"),
         error_signature=str(last_unverified.get("error_signature") or ""),
@@ -341,3 +349,26 @@ def promote_recent_failure_episode(
         files=list(files or []),
         dedup=False,
     )
+    resolved_task = str(promoted.get("task") or "")
+    with project_lock(agent_dir):
+        episodes = _read_episodes_unlocked(ep_path)
+        pending_indices = [
+            i
+            for i, ep in enumerate(episodes)
+            if not ep.get("verified")
+            and ep.get("fix_summary") == "pending"
+            and str(ep.get("task") or "") == resolved_task
+        ]
+        if pending_indices:
+            keep_superseded_idx = pending_indices[-1]
+            cleaned: list[dict[str, Any]] = []
+            for i, ep in enumerate(episodes):
+                if i in pending_indices:
+                    if i == keep_superseded_idx:
+                        ep["superseded"] = True
+                        ep["fix_summary"] = "superseded"
+                        cleaned.append(ep)
+                else:
+                    cleaned.append(ep)
+            _write_episodes_atomic(ep_path, cleaned)
+    return promoted

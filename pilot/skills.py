@@ -397,7 +397,7 @@ def parse_skill_frontmatter(
 def build_skill_catalog(skill_dirs: list[Path]) -> list[dict[str, Any]]:
     """Scan skill_dirs for */SKILL.md and */*/SKILL.md and return Level-1 metadata."""
     catalog: list[dict[str, Any]] = []
-    seen_names: set[str] = set()
+    by_name: dict[str, dict[str, Any]] = {}
     for skill_dir in skill_dirs:
         if not skill_dir.is_dir():
             continue
@@ -406,9 +406,12 @@ def build_skill_catalog(skill_dirs: list[Path]) -> list[dict[str, Any]]:
         )
         for skill_md in candidates:
             entry = parse_skill_frontmatter(skill_md, skill_root=skill_dir)
-            if entry["name"] in seen_names:
+            name = entry["name"]
+            if name in by_name:
+                if by_name[name]["team"] == "general" and entry["team"] != "general":
+                    by_name[name]["team"] = entry["team"]
                 continue
-            seen_names.add(entry["name"])
+            by_name[name] = entry
             catalog.append(entry)
     return catalog
 
@@ -673,6 +676,79 @@ def publish_skill_to_global(
         "path": str(target_dir),
         **lock_entry,
     }
+
+
+_DATA_SKILLS_DIR = Path(__file__).resolve().parent / "data" / "skills"
+PILOT_SKILL_MD = (
+    "---\n"
+    "name: pilot\n"
+    "description: Pilot orchestration and chat commands.\n"
+    "---\n\n"
+    "# Pilot\n\n"
+    "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n\n"
+    "Use `/pilot help|setup|status|plan|approve|build|fix|qa|red|docs|research|skills|expert|mcp|writer|retro|stop`.\n"
+)
+
+
+def collect_role_skill_files(
+    skill_names: list[str] | tuple[str, ...] | set[str],
+    skills_root: Path | None = None,
+) -> dict[str, str]:
+    """Resolve skill allowlist (plus pilot) against pilot/data/skills/ with static scan."""
+    root = _DATA_SKILLS_DIR if skills_root is None else skills_root
+    by_name: dict[str, Path] = {}
+    if root.is_dir():
+        for skill_md in sorted(root.rglob("SKILL.md")):
+            if skill_md.is_symlink():
+                continue
+            skill_dir = skill_md.parent
+            by_name.setdefault(skill_dir.name, skill_dir)
+            meta = parse_skill_frontmatter(skill_md, skill_root=root)
+            fm_name = str(meta.get("name") or "").strip()
+            if fm_name:
+                by_name.setdefault(fm_name, skill_dir)
+
+    collected: dict[str, str] = {}
+    for raw_name in dict.fromkeys([*skill_names, "pilot"]):
+        name = str(raw_name).strip()
+        if not name:
+            continue
+        skill_dir = by_name.get(name)
+        if skill_dir is None:
+            if name == "pilot":
+                collected["pilot/SKILL.md"] = PILOT_SKILL_MD
+            continue
+        try:
+            findings = scan_skill_content(skill_dir)
+        except ValueError:
+            continue
+        if findings:
+            continue
+        for item in sorted(skill_dir.rglob("*")):
+            if item.is_symlink() or not item.is_file():
+                continue
+            if "node_modules" in item.parts:
+                continue
+            rel = f"{name}/{item.relative_to(skill_dir).as_posix()}"
+            collected[rel] = item.read_text(encoding="utf-8", errors="replace")
+    return collected
+
+
+def build_host_skill_files(
+    target_skills_dir: Path,
+    skills_root: Path | None = None,
+) -> dict[Path, str]:
+    """Build {target_skills_dir / rel: content} for all 14 specialists plus pilot."""
+    from pilot.agents import load_company_roster, load_roster
+
+    names: list[str] = ["pilot"]
+    for spec in load_roster().values():
+        names.extend(str(s) for s in spec.get("skills", []))
+    for comp in load_company_roster().values():
+        if not comp.get("orchestrator_only", False):
+            names.extend(str(s) for s in comp.get("skills", []))
+    rel_map = collect_role_skill_files(names, skills_root=skills_root)
+    return {target_skills_dir / rel: content for rel, content in rel_map.items()}
 
 
 def sync_repo_domain_skills_to_global(

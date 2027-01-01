@@ -132,10 +132,31 @@ def resolve_hook_runner(python_cmd: str | None = None) -> str:
 _PILOT_BLOCK_RE = re.compile(
     r"<!-- PILOT:START -->.*?<!-- PILOT:END -->\n?", re.DOTALL
 )
+_ORPHAN_PILOT_START_RE = re.compile(
+    r"<!-- PILOT:START -->[ \t]*\n*(?=(?:(?!<!-- PILOT:END -->).)*(?:<!-- PILOT:START -->|\Z))",
+    re.DOTALL,
+)
+_LEGACY_PILOT_BLOCK_RE = re.compile(
+    r"(?:^|(?<=\n))# Pilot \([^)\n]+\)\n+(?:(?!<!-- PILOT:START -->)[^\n]+(?:\n|$))*\n*"
+)
 _MERGE_HOOK_JSON_PATHS = frozenset(
     {".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"}
 )
 _MERGE_PILOT_MD_PATHS = frozenset({"CLAUDE.md", "AGENTS.md"})
+_ALWAYS_LOADED_EXACT = frozenset(
+    {
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".codex/config.toml",
+        ".agents/hooks.json",
+    }
+)
+
+
+def _is_always_loaded(rel_posix: str) -> bool:
+    return rel_posix in _ALWAYS_LOADED_EXACT or rel_posix.startswith(".agents/rules/")
 
 
 def _merge_hook_json(target_path: Path, new_content: str) -> str:
@@ -171,6 +192,11 @@ def _merge_pilot_markdown(target_path: Path, new_content: str) -> str:
     if not target_path.exists():
         return block
     existing = target_path.read_text(encoding="utf-8")
+    existing = _ORPHAN_PILOT_START_RE.sub("", existing)
+    existing = _LEGACY_PILOT_BLOCK_RE.sub(
+        lambda m: "" if ("Maya" in m.group(0) or ".agent/" in m.group(0)) else m.group(0),
+        existing,
+    )
     if _PILOT_BLOCK_RE.search(existing):
         return _PILOT_BLOCK_RE.sub(lambda _: block, existing, count=1)
     if existing.strip():
@@ -221,11 +247,13 @@ def install_apps(
     manifest = read_json(manifest_path, {"files": [], "python_cmd": py_cmd})
     recorded: dict[str, dict[str, Any]] = {e["path"]: e for e in manifest.get("files", [])}
     size_report: dict[str, int] = {}
+    total_report: dict[str, int] = {}
 
     for app in apps:
         adapter = get_adapter(app)
         files = adapter.build_config_files(adapter_cmd, project_root)
-        app_bytes = 0
+        app_always_bytes = 0
+        app_total_bytes = 0
         for target_path, content in files.items():
             target_str = str(target_path)
             if target_str not in recorded:
@@ -248,8 +276,12 @@ def install_apps(
             target_path.parent.mkdir(parents=True, exist_ok=True)
             with target_path.open("w", encoding="utf-8", newline="\n") as fh:
                 fh.write(final_content)
-            app_bytes += len(final_content.encode("utf-8"))
-        size_report[app] = app_bytes
+            written_bytes = len(final_content.encode("utf-8"))
+            app_total_bytes += written_bytes
+            if _is_always_loaded(rel_posix):
+                app_always_bytes += written_bytes
+        size_report[app] = app_always_bytes
+        total_report[app] = app_total_bytes
 
     manifest["python_cmd"] = py_cmd
     manifest["apps"] = sorted(set(manifest.get("apps", [])) | set(apps))
@@ -261,6 +293,7 @@ def install_apps(
         "python_cmd": py_cmd,
         "node_available": detect_node(),
         "always_loaded_bytes": size_report,
+        "total_installed_bytes": total_report,
         "manifest": str(manifest_path),
     }
     if global_dir is not None:
@@ -400,18 +433,26 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
     manifest_path.unlink(missing_ok=True)
     for rel_dir in (
         ".claude/commands",
+        ".claude/agents",
+        ".claude/skills",
         ".claude",
         ".codex/agents",
         ".codex",
         ".agents/workflows",
         ".agents/rules",
-        ".agents/skills/pilot",
+        ".agents/agents",
         ".agents/skills",
         ".agents",
         ".agent/install-backups",
     ):
         d = project_root / rel_dir
         if d.is_dir():
+            for sub in sorted(d.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                if sub.is_dir():
+                    try:
+                        sub.rmdir()
+                    except OSError:
+                        pass
             try:
                 d.rmdir()
             except OSError:

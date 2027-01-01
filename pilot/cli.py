@@ -121,6 +121,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hook.add_argument("--post", action="store_true")
     p_hook.add_argument("--user-prompt", action="store_true")
     p_hook.add_argument("--session-start", action="store_true")
+    p_hook.add_argument("--subagent-start", action="store_true")
     p_hook.add_argument("--stop", action="store_true")
 
     p_setup = sub.add_parser("setup", help="Sara onboarding setup")
@@ -136,6 +137,7 @@ def _build_parser() -> argparse.ArgumentParser:
     cycle_sub = p_cycle.add_subparsers(dest="cycle_command", required=True)
     p_cycle_new = cycle_sub.add_parser("new")
     p_cycle_new.add_argument("version")
+    p_cycle_new.add_argument("--patch", action="store_true")
     p_cycle_new.add_argument("--json", action="store_true")
 
     p_writer = sub.add_parser("writer")
@@ -163,6 +165,7 @@ def _build_parser() -> argparse.ArgumentParser:
     docs_sub = p_docs.add_subparsers(dest="docs_command", required=True)
     docs_sub.add_parser("handover").add_argument("--json", action="store_true")
     docs_sub.add_parser("check-drift").add_argument("--json", action="store_true")
+    docs_sub.add_parser("review").add_argument("--json", action="store_true")
 
     p_skills = sub.add_parser("skills", help="Manage and switch skills")
     skills_sub = p_skills.add_subparsers(dest="skills_command", required=True)
@@ -304,6 +307,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_team_brief.add_argument("--agent", required=True)
     p_team_brief.add_argument("--objective", required=True)
     p_team_brief.add_argument("--output-format", default="Summary")
+    p_team_brief.add_argument("--files", nargs="*", default=None)
+    p_team_brief.add_argument("--file", action="append", dest="file_list", default=None)
     p_team_brief.add_argument("--json", action="store_true")
     p_team_guard = team_sub.add_parser("guard")
     p_team_guard.add_argument("--agent", required=True)
@@ -361,27 +366,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "phase":
             state = transition_phase(agent_dir, args.target, user_signoff=args.signoff)
             auto_checkpoint(agent_dir, f"phase:{args.target}", f"Continue in {args.target}")
-            emit("phase", True, state)
+            emit("phase", True, state, as_json=as_json)
             return 0
         if args.command == "approve":
             entry = record_user_approval(agent_dir, args.doc)
             auto_checkpoint(agent_dir, f"approve:{args.doc}", "Check remaining approvals or transition to Build")
-            emit("approve", True, {"doc": args.doc, "approval": entry})
+            emit("approve", True, {"doc": args.doc, "approval": entry}, as_json=as_json)
             return 0
         if args.command == "verify":
             res = run_verifier(root, feature_ids=args.features)
             auto_checkpoint(agent_dir, f"verify:{res['status']}", "Transition to Ship" if res["ok"] else "Fix failing checks")
-            emit("verify", res["ok"], res, None if res["ok"] else "Verification failed")
+            emit("verify", res["ok"], res, None if res["ok"] else "Verification failed", as_json=as_json)
             return 0 if res["ok"] else 1
         if args.command == "checkpoint":
-            emit("checkpoint", True, write_checkpoint(agent_dir, args.run_id, step=args.step, next_action=args.next_action))
+            emit("checkpoint", True, write_checkpoint(agent_dir, args.run_id, step=args.step, next_action=args.next_action), as_json=as_json)
             return 0
         if args.command == "rollback":
             data = create_rollback_point(root, args.run_id) if args.create else rollback_run(root, args.run_id)
-            emit("rollback", True, data)
+            emit("rollback", True, data, as_json=as_json)
             return 0
         if args.command == "rules-report":
-            emit("rules-report", True, generate_rules_report(agent_dir))
+            emit("rules-report", True, generate_rules_report(agent_dir), as_json=as_json)
             return 0
         if args.command == "cmd":
             res = dispatch_slash_command(root, args.name)

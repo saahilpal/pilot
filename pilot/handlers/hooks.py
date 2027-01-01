@@ -9,8 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from pilot.adapters import get_adapter
+from pilot.checkpoint import has_verify_pass_since_write
 from pilot.security import evaluate_hook_policy, run_post_tool_sensors
-from pilot.session import build_prompt_context, process_user_prompt_hook, session_start
+from pilot.session import (
+    build_session_start_context,
+    build_subagent_start_context,
+    process_user_prompt_hook,
+)
 from pilot.storage import append_event, read_json
 
 
@@ -25,15 +30,12 @@ def _agy_system_msg(ctx: str) -> dict[str, Any]:
     return {"injectSteps": [{"systemMessage": {"systemMessage": ctx}}]}
 
 
-def _build_session_start_context(root: Path) -> str:
-    meta = session_start(root)
-    parts = [build_prompt_context(root, "")]
-    if meta.get("setup_prompt"):
-        parts.append(f"Setup: {meta['setup_prompt']}")
-    git_log = meta.get("git_log") or []
-    if git_log:
-        parts.append(f"Recent git: {git_log[0]}")
-    return "\n".join(p for p in parts if p)
+def _hook_ctx_out(is_agy: bool, event_name: str, ctx: str) -> dict[str, Any]:
+    if is_agy:
+        return _agy_system_msg(ctx)
+    return {
+        "hookSpecificOutput": {"hookEventName": event_name, "additionalContext": ctx}
+    }
 
 
 def _resolve_hook_root(root: Path, payload: dict[str, Any]) -> Path:
@@ -102,49 +104,38 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     eff_agent_dir = agent_dir if eff_root == root else (eff_root / ".agent")
 
     if is_session_start:
-        ctx = _build_session_start_context(eff_root)
-        out = (
-            _agy_system_msg(ctx)
-            if is_agy
-            else {
-                "additionalContext": ctx,
-                "hookSpecificOutput": {
-                    "hookEventName": "SessionStart",
-                    "additionalContext": ctx,
-                },
-            }
+        out = _hook_ctx_out(
+            is_agy, "SessionStart", build_session_start_context(eff_root)
+        )
+        sys.stdout.write(json.dumps(out) + "\n")
+        return 0
+
+    if getattr(args, "subagent_start", False):
+        out = _hook_ctx_out(
+            is_agy, "SubagentStart", build_subagent_start_context(eff_root, payload)
         )
         sys.stdout.write(json.dumps(out) + "\n")
         return 0
 
     if getattr(args, "user_prompt", False):
-        if is_agy:
-            if (
-                "invocationNum" in payload
-                and _parse_int(payload.get("invocationNum")) > 0
-            ):
-                sys.stdout.write("{}\n")
-                return 0
-            prompt_text = str(
-                payload.get("lastUserInput") or payload.get("prompt") or ""
-            )
-            ctx = process_user_prompt_hook(eff_root, eff_agent_dir, prompt_text)
-            sys.stdout.write(json.dumps(_agy_system_msg(ctx) if ctx else {}) + "\n")
+        if (
+            is_agy
+            and "invocationNum" in payload
+            and _parse_int(payload.get("invocationNum")) > 0
+        ):
+            sys.stdout.write("{}\n")
             return 0
-        ctx = process_user_prompt_hook(
-            eff_root, eff_agent_dir, str(payload.get("prompt") or "")
+        prompt_text = str(
+            (payload.get("lastUserInput") if is_agy else "")
+            or payload.get("prompt")
+            or ""
         )
-        if ctx:
+        ctx = process_user_prompt_hook(eff_root, eff_agent_dir, prompt_text)
+        if is_agy:
+            sys.stdout.write(json.dumps(_agy_system_msg(ctx) if ctx else {}) + "\n")
+        elif ctx:
             sys.stdout.write(
-                json.dumps(
-                    {
-                        "hookSpecificOutput": {
-                            "hookEventName": "UserPromptSubmit",
-                            "additionalContext": ctx,
-                        }
-                    }
-                )
-                + "\n"
+                json.dumps(_hook_ctx_out(False, "UserPromptSubmit", ctx)) + "\n"
             )
         return 0
 
@@ -156,6 +147,7 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
                 and payload.get("terminationReason") == "NO_TOOL_CALL"
                 and state.get("phase") == "Build"
                 and bool(state.get("single_writer_owner"))
+                and not has_verify_pass_since_write(eff_agent_dir, state)
             )
             out = (
                 {
@@ -185,6 +177,11 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
             sys.stderr.write(f"{w}\n")
         if is_agy:
             sys.stdout.write("{}\n")
+        elif warnings and getattr(args, "app", "") in ("claude", "codex"):
+            sys.stdout.write(
+                json.dumps(_hook_ctx_out(False, "PostToolUse", "\n".join(warnings)))
+                + "\n"
+            )
         return 0
 
     allowed, reason = evaluate_hook_policy(eff_root, event.to_dict())

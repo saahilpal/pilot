@@ -119,29 +119,89 @@ class AgyAdapter(AppAdapter):
         }
         rules_md = (
             "# Pilot Rules\n\n"
-            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists via `invoke_subagent`.\n"
+            "Every user message routes to Maya (`.agents/agents/maya.md`, orchestrator-only); delegate directly to pre-built `.agents/agents/<specialist>.md` agents via `invoke_subagent` without repeating boilerplate.\n"
             "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship`.\n"
             f"If phase is `Ship`, run `{runner} cycle new <version>` before starting new work.\n"
             "Before coding: research unknowns -> plan `.agent/docs/01..04` -> ask human for `'approve all 4 docs'`.\n"
             f"In `Build`: run `{runner} team brief`, `{runner} writer acquire <specialist>`, edit, then `{runner} verify`.\n"
             "Never run `pilot approve` or edit `.agent/approvals.json`. No stubs, TODOs, or duplicate helpers.\n"
         )
+        from pilot.agents import (
+            format_specialist_description,
+            load_roster,
+            render_host_agent_markdown,
+            specialist_aliases,
+        )
         from pilot.commands import (
             PILOT_CHAT_COMMANDS,
             SLASH_COMMANDS,
             render_slash_command_markdown,
         )
+        from pilot.skills import build_host_skill_files
 
         files: dict[Path, str] = {
             project_root / ".agents" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
             project_root / ".agents" / "rules" / "pilot.md": rules_md,
-            project_root / ".agents" / "skills" / "pilot" / "SKILL.md": (
-                "---\nname: pilot\ndescription: Pilot orchestration and chat commands.\n---\n\n"
-                "# Pilot\n\n"
-                "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n\n"
-                "Use `/pilot help|setup|status|plan|approve|build|fix|qa|red|docs|research|skills|expert|mcp|writer|retro|stop`.\n"
+            project_root / ".agents" / "agents" / "maya.md": render_host_agent_markdown(
+                "maya",
+                tools=[
+                    "read_file",
+                    "grep_search",
+                    "find_by_name",
+                    "list_dir",
+                    "invoke_subagent",
+                ],
+                skills=["pilot"],
+                description=(
+                    "Product Manager & Orchestrator. Routes user messages and delegates work "
+                    "to pre-built .agents/agents/<specialist>.md agents via invoke_subagent."
+                ),
+                subagent=False,
+                main_agent=True,
             ),
         }
+        aliases = specialist_aliases()
+        for name, spec in load_roster().items():
+            write_paths = list(spec.get("write_paths", []))
+            if not write_paths:
+                tools = ["read_file", "grep_search", "find_by_name", "list_dir"]
+            elif name == "researcher":
+                tools = [
+                    "read_file",
+                    "grep_search",
+                    "find_by_name",
+                    "list_dir",
+                    "write_to_file",
+                    "replace_file_content",
+                    "read_url_content",
+                    "search_web",
+                ]
+            else:
+                tools = [
+                    "read_file",
+                    "grep_search",
+                    "find_by_name",
+                    "list_dir",
+                    "write_to_file",
+                    "replace_file_content",
+                    "multi_replace_file_content",
+                    "run_command",
+                ]
+            files[project_root / ".agents" / "agents" / f"{name}.md"] = (
+                render_host_agent_markdown(
+                    name,
+                    tools=tools,
+                    skills=list(spec.get("skills", [])),
+                    description=format_specialist_description(
+                        name, spec, aliases.get(name)
+                    ),
+                    subagent=True,
+                    main_agent=False,
+                    spec=spec,
+                    skill_path_prefix=".agents/skills",
+                )
+            )
+        files.update(build_host_skill_files(project_root / ".agents" / "skills"))
         for cmd in dict.fromkeys([*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS]):
             files[project_root / ".agents" / "workflows" / f"{cmd}.md"] = (
                 render_slash_command_markdown(cmd)

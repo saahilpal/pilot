@@ -19,6 +19,7 @@ from pilot.memory import (
     save_retro_selections,
     write_memory,
 )
+from pilot.state_machine import mark_docs_reviewed
 from pilot.synapse import analyze_blast_impact
 
 
@@ -75,6 +76,7 @@ def dispatch_knowledge_command(
                 "docs",
                 True,
                 {"action": "handover", "path": str(generate_handover(agent_dir))},
+                as_json=as_json,
             )
             return 0
         if args.docs_command == "check-drift":
@@ -87,6 +89,20 @@ def dispatch_knowledge_command(
                     "warnings": warnings,
                     "has_drift": bool(warnings),
                 },
+                as_json=as_json,
+            )
+            return 0
+        if args.docs_command == "review":
+            state = mark_docs_reviewed(agent_dir)
+            emit(
+                "docs",
+                True,
+                {
+                    "action": "review",
+                    "docs_reviewed": bool(state.get("docs_reviewed")),
+                    "state": state,
+                },
+                as_json=as_json,
             )
             return 0
     if cmd == "skills":

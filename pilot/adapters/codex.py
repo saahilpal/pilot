@@ -23,7 +23,12 @@ class CodexAdapter(AppAdapter):
 
     def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
         tool_name = str(payload.get("tool") or payload.get("tool_name") or "")
-        raw_args = payload.get("arguments") or payload.get("input") or {}
+        raw_args = (
+            payload.get("arguments")
+            or payload.get("input")
+            or payload.get("tool_input")
+            or {}
+        )
         args = raw_args if isinstance(raw_args, dict) else {}
         paths: list[str] = []
         for key in ("path", "file_path", "file"):
@@ -46,7 +51,12 @@ class CodexAdapter(AppAdapter):
                 if match not in paths:
                     paths.append(match)
         command = str(args.get("command") or payload.get("command") or "")
-        agent_name = str(payload.get("agent") or payload.get("agent_name") or "main")
+        agent_name = str(
+            payload.get("agent")
+            or payload.get("agent_name")
+            or payload.get("agent_type")
+            or "main"
+        )
         return HookEvent(
             app="codex",
             lifecycle=str(
@@ -83,11 +93,15 @@ class CodexAdapter(AppAdapter):
             }
         }
         config_toml = (
-            "# Pilot Codex CLI hook configuration\n[features]\ncodex_hooks = true\n"
+            "# Pilot Codex CLI hook configuration\n"
+            "[features]\n"
+            "codex_hooks = true\n\n"
+            "[agents]\n"
+            "max_concurrent_threads_per_session = 4\n"
         )
         agents_md = (
             "# Pilot (Codex CLI)\n\n"
-            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
+            "Every user message routes to Maya (orchestrator-only); delegate to pre-built `.codex/agents/<specialist>.toml` specialists.\n"
             "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship` (if `Ship`, run `pilot cycle new <ver>` first).\n"
             "Before coding: research unknowns, complete `.agent/docs/01..04`, wait for user `'approve all 4 docs'`; never edit `.agent/approvals.json`.\n"
             "In Build: `pilot team brief --agent <role> ...`, `pilot writer acquire <specialist>`, edit, then `pilot verify`.\n"
@@ -95,25 +109,37 @@ class CodexAdapter(AppAdapter):
             "Only one agent writes source code at a time. No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
             "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
-        from pilot.agents import load_roster
+        from pilot.agents import (
+            format_specialist_description,
+            load_roster,
+            specialist_aliases,
+            specialist_contract_lines,
+        )
+        from pilot.skills import build_host_skill_files
 
         files: dict[Path, str] = {
             project_root / ".codex" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
             project_root / ".codex" / "config.toml": config_toml,
             project_root / "AGENTS.md": agents_md,
         }
+        aliases = specialist_aliases()
         for name, spec in load_roster().items():
-            write_paths = ", ".join(json.dumps(p) for p in spec.get("write_paths", []))
-            skills = ", ".join(json.dumps(s) for s in spec.get("skills", []))
-            internet = "true" if spec.get("internet", False) else "false"
+            sandbox_mode = (
+                "read-only" if not spec.get("write_paths") else "workspace-write"
+            )
+            desc = format_specialist_description(name, spec, aliases.get(name))
+            dev_instructions = "\n".join(
+                specialist_contract_lines(
+                    name, spec, skill_path_prefix=".agents/skills"
+                )
+            )
             toml_text = (
                 f"name = {json.dumps(name)}\n"
-                f"role = {json.dumps(spec.get('role', ''))}\n"
-                f"when = {json.dumps(spec.get('when', ''))}\n"
-                f"effort = {json.dumps(spec.get('effort', 'medium'))}\n"
-                f"internet = {internet}\n"
-                f"write_paths = [{write_paths}]\n"
-                f"skills = [{skills}]\n"
+                f"description = {json.dumps(desc)}\n"
+                f"model_reasoning_effort = {json.dumps(spec.get('effort', 'medium'))}\n"
+                f"sandbox_mode = {json.dumps(sandbox_mode)}\n"
+                f"developer_instructions = {json.dumps(dev_instructions)}\n"
             )
             files[project_root / ".codex" / "agents" / f"{name}.toml"] = toml_text
+        files.update(build_host_skill_files(project_root / ".agents" / "skills"))
         return files

@@ -233,6 +233,23 @@ def _resolve_import_targets(
     return targets
 
 
+def _load_repo_map_cache(
+    agent_dir: Path, fingerprint: list[list[Any]]
+) -> dict[str, Any] | None:
+    if not agent_dir.is_dir():
+        return None
+    cache_path = agent_dir / ".repo_map_cache.json"
+    if not cache_path.is_file():
+        return None
+    try:
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(cached, dict) or cached.get("fingerprint") != fingerprint:
+        return None
+    return cached
+
+
 def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
     """Build an AST symbol + import-graph PageRank repo map within max_bytes."""
     files = build_fallback_repo_map(repo_root, max_files=10000)
@@ -240,14 +257,39 @@ def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
     if not py_files:
         return "\n".join(files)[:max_bytes]
 
+    fingerprint: list[list[Any]] = []
+    for rel in py_files:
+        try:
+            mtime_ns = (repo_root / rel).stat().st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+        fingerprint.append([rel, mtime_ns])
+
+    agent_dir = repo_root / ".agent"
+    cached = _load_repo_map_cache(agent_dir, fingerprint)
+    if cached is not None:
+        rendered_map = cached.get("rendered")
+        if isinstance(rendered_map, dict) and str(max_bytes) in rendered_map:
+            return str(rendered_map[str(max_bytes)])
+
     symbols: dict[str, list[str]] = {}
     imports_map: dict[str, set[str]] = {f: set() for f in py_files}
     mod_to_file = {_module_name_for_rel(f): f for f in py_files}
+    ast_payload: dict[str, list[Any]] = {}
+    cached_ast = cached.get("ast") if isinstance(cached, dict) else None
 
     for rel in py_files:
-        sigs, specs = _extract_file_ast_info(repo_root / rel)
-        symbols[rel] = sigs
+        if (
+            isinstance(cached_ast, dict)
+            and isinstance(cached_ast.get(rel), list)
+            and len(cached_ast[rel]) == 2
+        ):
+            sigs, specs = cached_ast[rel]
+        else:
+            sigs, specs = _extract_file_ast_info(repo_root / rel)
+        symbols[rel] = list(sigs)
         imports_map[rel] = _resolve_import_targets(rel, specs, mod_to_file)
+        ast_payload[rel] = [list(sigs), [list(s) for s in specs]]
 
     # Lightweight 10-iteration PageRank over import graph
     n = len(py_files)
@@ -276,7 +318,27 @@ def build_ranked_repo_map(repo_root: Path, max_bytes: int = 4096) -> str:
             break
         out_lines.append(line)
         used_bytes += line_bytes
-    return "\n".join(out_lines)
+    result = "\n".join(out_lines)
+
+    if agent_dir.is_dir():
+        prev_rendered = (
+            dict(cached.get("rendered", {}))
+            if isinstance(cached, dict) and isinstance(cached.get("rendered"), dict)
+            else {}
+        )
+        prev_rendered[str(max_bytes)] = result
+        try:
+            write_json_atomic(
+                agent_dir / ".repo_map_cache.json",
+                {
+                    "fingerprint": fingerprint,
+                    "ast": ast_payload,
+                    "rendered": prev_rendered,
+                },
+            )
+        except OSError:
+            pass
+    return result
 
 
 def analyze_blast_impact(repo_root: Path, target_file: str) -> dict[str, Any]:
