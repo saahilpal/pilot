@@ -259,6 +259,10 @@ def specialist_contract_lines(
             lines.append(f"Skills: {refs}")
         else:
             lines.append(f"Skills: {', '.join(skills)}")
+    lines.append(
+        "Token economy: locate symbols with synap/rg first; "
+        "read_file only targeted StartLine..EndLine ranges (<=150 lines), never whole files."
+    )
     lines.append("Rules:")
     lines.extend(f"- {rule}" for rule in ANTI_SLOP_RULES)
     return lines

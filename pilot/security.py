@@ -584,6 +584,17 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 f"Single-writer lock held by '{owner}'; '{raw_agent}' cannot write source.",
             )
 
+    if (
+        phase == "Build"
+        and _is_source_write(target_paths)
+        and int(state.get("consecutive_verify_failures") or 0) >= 3
+        and agent_name not in ("debugger", "tester", "user")
+    ):
+        return (
+            False,
+            "Stop-loss: 3 consecutive verify failures; escalate to 'debugger' or run 'pilot verify' / 'pilot cycle hotfix' to reset.",
+        )
+
     # Blast-radius check when active handoff scopes target files
     blast_files = state.get("blast_radius_files")
     if (

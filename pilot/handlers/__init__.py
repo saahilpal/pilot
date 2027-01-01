@@ -20,6 +20,44 @@ from pilot.storage import read_json, verify_event_chain, verify_state_integrity
 from pilot.synapse import detect_synapse
 
 
+def _inline_human(val: Any) -> str | None:
+    if isinstance(val, list):
+        if not val:
+            return "none"
+        if len(val) <= 5 and all(not isinstance(x, (dict, list)) for x in val):
+            return ", ".join(str(x) for x in val)
+        return None
+    if isinstance(val, dict):
+        return "{}" if not val else None
+    if isinstance(val, str) and "\n" in val:
+        return None
+    return str(val)
+
+
+def _format_human_value(val: Any, indent: int = 4) -> list[str]:
+    pad = " " * indent
+    lines: list[str] = []
+    if isinstance(val, dict):
+        for k, v in val.items():
+            inline = _inline_human(v)
+            if inline is not None:
+                lines.append(f"{pad}{k}: {inline}")
+            else:
+                lines.append(f"{pad}{k}:")
+                lines.extend(_format_human_value(v, indent + 2))
+    elif isinstance(val, list):
+        for item in val:
+            inline = _inline_human(item)
+            if inline is not None:
+                lines.append(f"{pad}- {inline}")
+            else:
+                lines.append(f"{pad}-")
+                lines.extend(_format_human_value(item, indent + 2))
+    elif isinstance(val, str):
+        lines.extend(f"{pad}{line}" for line in val.splitlines())
+    return lines
+
+
 def emit(
     command: str,
     ok: bool,
@@ -45,14 +83,13 @@ def emit(
         )
     if isinstance(data, dict):
         for k, v in data.items():
-            if isinstance(v, (dict, list)):
-                sys.stdout.write(f"  {k}: {json.dumps(v)}\n")
-            elif isinstance(v, str) and "\n" in v:
-                sys.stdout.write(f"  {k}:\n")
-                for line in v.splitlines():
-                    sys.stdout.write(f"    {line}\n")
+            inline = _inline_human(v)
+            if inline is not None:
+                sys.stdout.write(f"  {k}: {inline}\n")
             else:
-                sys.stdout.write(f"  {k}: {v}\n")
+                sys.stdout.write(f"  {k}:\n")
+                for line in _format_human_value(v, indent=4):
+                    sys.stdout.write(f"{line}\n")
     elif data is not None:
         sys.stdout.write(f"  {data}\n")
     if next_action:

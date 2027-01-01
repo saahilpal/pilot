@@ -118,7 +118,7 @@ def run_sandboxed(
         env=child_env,
         check=False,
     )
-    return {
+    result: dict[str, Any] = {
         "ok": proc.returncode == 0,
         "returncode": proc.returncode,
         "backend": backend,
@@ -127,6 +127,11 @@ def run_sandboxed(
         "stdout": proc.stdout,
         "stderr": proc.stderr,
     }
+    if backend is None:
+        result["warning"] = (
+            "No OS sandbox backend detected; running with clean env only."
+        )
+    return result
 
 
 def handle_sandbox_command(

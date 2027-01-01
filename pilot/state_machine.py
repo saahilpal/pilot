@@ -239,6 +239,7 @@ def start_hotfix(agent_dir: Path, note: str = "hotfix") -> dict[str, Any]:
         state["hotfix"] = True
         state["hotfix_note"] = note
         state["seal_required"] = True
+        state["consecutive_verify_failures"] = 0
         state.setdefault("single_writer_owner", None)
         write_json_atomic(agent_dir / "state.json", state)
         seal_state_files(agent_dir)

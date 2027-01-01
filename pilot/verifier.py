@@ -18,6 +18,7 @@ from pilot.storage import (
     project_lock,
     read_json,
     regenerate_views,
+    seal_state_files,
     verify_state_integrity,
     write_json_atomic,
 )
@@ -254,6 +255,18 @@ def run_verifier(
                 feat["status"] = new_status
         write_json_atomic(agent_dir / "features.json", fdata)
         regenerate_views(agent_dir)
+        if (agent_dir / "state.json").is_file() and state.get("phase") == "Build":
+            cur_state = read_json(agent_dir / "state.json", {})
+            cur_fails = int(cur_state.get("consecutive_verify_failures") or 0)
+            if all_ok:
+                if cur_fails != 0:
+                    cur_state["consecutive_verify_failures"] = 0
+                    write_json_atomic(agent_dir / "state.json", cur_state)
+                    seal_state_files(agent_dir)
+            else:
+                cur_state["consecutive_verify_failures"] = cur_fails + 1
+                write_json_atomic(agent_dir / "state.json", cur_state)
+                seal_state_files(agent_dir)
 
     if agent_dir.is_dir():
         changed_files = list_changed_source_files(repo_root)

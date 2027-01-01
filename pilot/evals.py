@@ -143,6 +143,12 @@ def run_golden_bench() -> dict[str, Any]:
         t4_res = dispatch_slash_command(root, "/pilot status")
         results.append({"task": "chat_command_dispatch", "passed": bool(t4_res.get("ok"))})
 
+        # Task 5: Hook policy evaluation latency < 50ms
+        t0 = time.perf_counter()
+        evaluate_hook_policy(root, {"agent_name": "backend", "is_write": True, "target_paths": ["pilot/cli.py"]})
+        hook_latency_ms = round((time.perf_counter() - t0) * 1000, 3)
+        results.append({"task": "hook_latency_under_50ms", "passed": hook_latency_ms < 50.0, "latency_ms": hook_latency_ms})
+
     passed = sum(1 for r in results if r["passed"])
     total = len(results)
     return {
@@ -150,6 +156,7 @@ def run_golden_bench() -> dict[str, Any]:
         "passed": passed,
         "total": total,
         "pass_rate": round(passed / total, 3) if total else 0.0,
+        "hook_latency_ms": hook_latency_ms,
         "tasks": results,
     }
 
