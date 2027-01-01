@@ -70,6 +70,31 @@ def get_specialist(name: str, index_path: Path | None = None) -> dict[str, Any]:
     return spec
 
 
+def validate_writer_agent(agent: str, index_path: Path | None = None) -> str | None:
+    """Return an error message if agent is orchestrator-only or read-only, else None."""
+    low = agent.strip().lower()
+    if not low:
+        return "Writer agent name cannot be empty."
+    company = load_company_roster(index_path)
+    roster = load_roster(index_path)
+    if low in company:
+        comp = company[low]
+        if comp.get("orchestrator_only", False):
+            return f"Agent '{agent}' is orchestrator-only and cannot acquire the single-writer lock."
+        write_paths = (
+            comp["write_paths"]
+            if "write_paths" in comp
+            else roster.get(resolve_specialist_name(low, index_path), {}).get(
+                "write_paths"
+            )
+        )
+        if write_paths == []:
+            return f"Agent '{agent}' is read-only and cannot acquire the single-writer lock."
+    elif low in roster and roster[low].get("write_paths") == []:
+        return f"Agent '{agent}' is read-only and cannot acquire the single-writer lock."
+    return None
+
+
 def build_handoff_brief(
     specialist_name: str,
     *,

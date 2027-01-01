@@ -105,12 +105,13 @@ class TestV18SystemsLevel(unittest.TestCase):
             )
         self.assertEqual(rc, 0)
         out = json.loads(buf.getvalue())
-        self.assertIn("additionalContext", out)
-        self.assertTrue(out["additionalContext"])
+        self.assertIn("injectSteps", out)
+        msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertTrue(msg)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = AgyAdapter().build_config_files("python3", root)
             hooks_cfg = json.loads(files[root / ".agents" / "hooks.json"])
-            ss_cmd = hooks_cfg["hooks"]["SessionStart"][0]["command"]
+            ss_cmd = hooks_cfg["pilot"]["SessionStart"][0]["command"]
             self.assertIn("--app agy --session-start", ss_cmd)

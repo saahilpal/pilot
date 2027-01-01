@@ -121,6 +121,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hook.add_argument("--post", action="store_true")
     p_hook.add_argument("--user-prompt", action="store_true")
     p_hook.add_argument("--session-start", action="store_true")
+    p_hook.add_argument("--stop", action="store_true")
 
     p_setup = sub.add_parser("setup", help="Sara onboarding setup")
     p_setup.add_argument("--accept", action="store_true")

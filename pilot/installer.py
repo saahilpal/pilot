@@ -139,7 +139,7 @@ _MERGE_PILOT_MD_PATHS = frozenset({"CLAUDE.md", "AGENTS.md"})
 
 
 def _merge_hook_json(target_path: Path, new_content: str) -> str:
-    """Deep-merge 'hooks' and top-level keys into existing JSON dict if valid."""
+    """Deep-merge 'hooks' or agy hook-group entries into existing JSON dict if valid."""
     if not target_path.exists():
         return new_content
     try:
@@ -149,11 +149,15 @@ def _merge_hook_json(target_path: Path, new_content: str) -> str:
         return new_content
     if not isinstance(existing, dict) or not isinstance(incoming, dict):
         return new_content
-    if isinstance(existing.get("hooks"), dict) and isinstance(incoming.get("hooks"), dict):
+    if "hooks" not in incoming:
+        existing = _strip_pilot_hooks(existing, existed=True)
+        if "hooks" not in existing:
+            existing.pop("fail_closed", None)
+    elif isinstance(existing.get("hooks"), dict) and isinstance(incoming.get("hooks"), dict):
         merged_hooks = dict(existing["hooks"])
         merged_hooks.update(incoming["hooks"])
         existing["hooks"] = merged_hooks
-    elif "hooks" in incoming:
+    else:
         existing["hooks"] = incoming["hooks"]
     for key, val in incoming.items():
         if key != "hooks":
@@ -268,47 +272,66 @@ def _is_pilot_hook_cmd(command: str) -> bool:
     return "pilot.cli hook" in command or "pilot hook" in command
 
 
+def _strip_pilot_entries(events_map: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Strip Pilot hook commands from an event-name -> hook-list mapping."""
+    cleaned: dict[str, Any] = {}
+    removed = 0
+    for event_name, entries in events_map.items():
+        if not isinstance(entries, list):
+            cleaned[event_name] = entries
+            continue
+        kept_entries: list[Any] = []
+        for item in entries:
+            if isinstance(item, dict):
+                cmd = item.get("command")
+                if isinstance(cmd, str) and _is_pilot_hook_cmd(cmd):
+                    removed += 1
+                    continue
+                sub_hooks = item.get("hooks")
+                if isinstance(sub_hooks, list):
+                    kept_sub = [
+                        h
+                        for h in sub_hooks
+                        if not (
+                            isinstance(h, dict)
+                            and isinstance(h.get("command"), str)
+                            and _is_pilot_hook_cmd(h["command"])
+                        )
+                    ]
+                    removed += len(sub_hooks) - len(kept_sub)
+                    if kept_sub:
+                        new_item = dict(item)
+                        new_item["hooks"] = kept_sub
+                        kept_entries.append(new_item)
+                    continue
+            kept_entries.append(item)
+        if kept_entries:
+            cleaned[event_name] = kept_entries
+    return cleaned, removed
+
+
 def _strip_pilot_hooks(data: dict[str, Any], *, existed: bool) -> dict[str, Any]:
-    """Remove only Pilot hook commands from a merged hook JSON dict."""
+    """Remove only Pilot hook commands from legacy 'hooks' or named hook groups."""
     out = dict(data)
     hooks = out.get("hooks")
     if isinstance(hooks, dict):
-        new_hooks: dict[str, Any] = {}
-        for event_name, entries in hooks.items():
-            if not isinstance(entries, list):
-                new_hooks[event_name] = entries
-                continue
-            kept_entries: list[Any] = []
-            for item in entries:
-                if isinstance(item, dict):
-                    cmd = item.get("command")
-                    if isinstance(cmd, str) and _is_pilot_hook_cmd(cmd):
-                        continue
-                    sub_hooks = item.get("hooks")
-                    if isinstance(sub_hooks, list):
-                        kept_sub = [
-                            h
-                            for h in sub_hooks
-                            if not (
-                                isinstance(h, dict)
-                                and isinstance(h.get("command"), str)
-                                and _is_pilot_hook_cmd(h["command"])
-                            )
-                        ]
-                        if kept_sub:
-                            new_item = dict(item)
-                            new_item["hooks"] = kept_sub
-                            kept_entries.append(new_item)
-                        continue
-                kept_entries.append(item)
-            if kept_entries:
-                new_hooks[event_name] = kept_entries
+        new_hooks, _ = _strip_pilot_entries(hooks)
         if new_hooks:
             out["hooks"] = new_hooks
         else:
             out.pop("hooks", None)
             if not existed and set(out.keys()) == {"fail_closed"}:
                 out.pop("fail_closed", None)
+
+    for group_name, group_val in list(out.items()):
+        if group_name == "hooks" or not isinstance(group_val, dict):
+            continue
+        cleaned_group, removed = _strip_pilot_entries(group_val)
+        if removed > 0:
+            if any(isinstance(v, list) for v in cleaned_group.values()):
+                out[group_name] = cleaned_group
+            else:
+                out.pop(group_name, None)
     return out
 
 
@@ -381,6 +404,7 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
         ".codex/agents",
         ".codex",
         ".agents/workflows",
+        ".agents/rules",
         ".agents/skills/pilot",
         ".agents/skills",
         ".agents",

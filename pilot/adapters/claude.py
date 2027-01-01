@@ -85,8 +85,10 @@ class ClaudeAdapter(AppAdapter):
         instructions = (
             "# Pilot (Claude Code)\n\n"
             "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
+            "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship` (if `Ship`, run `pilot cycle new <ver>` first).\n"
+            "Before coding: research unknowns, complete `.agent/docs/01..04`, wait for user `'approve all 4 docs'` (never run `pilot approve`).\n"
+            "In Build: `pilot team brief --agent <role> ...`, `pilot writer acquire <specialist>`, edit, then `pilot verify`.\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
-            "Never run `pilot approve`. Only the user approves.\n"
             "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
             "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )

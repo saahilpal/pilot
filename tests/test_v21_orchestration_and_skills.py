@@ -351,7 +351,11 @@ class TestV21OrchestrationAndSkills(unittest.TestCase):
 
             agy_files = get_adapter("agy").build_config_files("python3", root)
             agy_hooks = json.loads(agy_files[root / ".agents" / "hooks.json"])
-            self.assertIn("UserPromptSubmit", agy_hooks["hooks"])
+            self.assertNotIn("hooks", agy_hooks)
+            self.assertNotIn("fail_closed", agy_hooks)
+            self.assertIn("PreInvocation", agy_hooks["pilot"])
+            self.assertIn("Stop", agy_hooks["pilot"])
+            self.assertIn(root / ".agents" / "rules" / "pilot.md", agy_files)
             for cmd in (*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS):
                 self.assertIn(root / ".agents" / "workflows" / f"{cmd}.md", agy_files)
 

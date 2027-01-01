@@ -125,7 +125,7 @@ def run_doctor(root: Path) -> dict[str, Any]:
         "host_enforcement": {
             "claude": "hard hooks (UserPromptSubmit, PreToolUse, PostToolUse)",
             "codex": "hooks via config.toml [hooks] + hooks.json (requires trust_level='trusted')",
-            "agy": "hooks via .agents/hooks.json (PreToolUse, PostToolUse, SessionStart)",
+            "agy": "hooks via .agents/hooks.json (SessionStart, PreInvocation, PreToolUse, PostToolUse, Stop)",
             "generic": "prompt-only via AGENTS.md + SKILL.md (no hard tool-block hooks)",
         },
     }

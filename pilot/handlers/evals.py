@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import json
-import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from pilot.adapters import get_adapter
 from pilot.agents import build_handoff_brief, check_agent_guard
 from pilot.evals import (
     fuzz_security_invariants,
@@ -17,97 +13,9 @@ from pilot.evals import (
     run_mutation_eval,
 )
 from pilot.handlers import default_skill_dirs, emit
-from pilot.security import evaluate_hook_policy, run_post_tool_sensors
-from pilot.session import build_prompt_context, process_user_prompt_hook
+from pilot.handlers.hooks import _handle_hook
 from pilot.slop import remove_ai_slop_in_file, scan_ai_slop
-from pilot.storage import append_event, read_json
-
-
-def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
-    if getattr(args, "session_start", False):
-        ctx = build_prompt_context(root, "")
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "additionalContext": ctx,
-                    "hookSpecificOutput": {
-                        "hookEventName": "SessionStart",
-                        "additionalContext": ctx,
-                    },
-                }
-            )
-            + "\n"
-        )
-        return 0
-    raw = sys.stdin.read().strip()
-    try:
-        payload = json.loads(raw) if raw else {}
-    except json.JSONDecodeError as exc:
-        sys.stderr.write(f"Invalid hook JSON payload (fail-closed): {exc}\n")
-        return 2
-    if args.user_prompt:
-        ctx = process_user_prompt_hook(
-            root, agent_dir, str(payload.get("prompt") or "")
-        )
-        if ctx:
-            sys.stdout.write(
-                json.dumps(
-                    {
-                        "hookSpecificOutput": {
-                            "hookEventName": "UserPromptSubmit",
-                            "additionalContext": ctx,
-                        }
-                    }
-                )
-                + "\n"
-            )
-        return 0
-    event = get_adapter(args.app).normalize_hook(payload)
-    if str(event.agent_name or "").strip().lower() == "user":
-        event = replace(event, agent_name="main")
-    run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")
-    if args.post:
-        warnings = run_post_tool_sensors(root, event.to_dict())
-        append_event(
-            agent_dir,
-            run_id,
-            f"hook:{args.app}:post",
-            {"tool": event.tool_name, "agent": event.agent_name, "warnings": warnings},
-        )
-        for w in warnings:
-            sys.stderr.write(f"{w}\n")
-        return 0
-    allowed, reason = evaluate_hook_policy(root, event.to_dict())
-    append_event(
-        agent_dir,
-        run_id,
-        f"hook:{args.app}",
-        {
-            "allowed": allowed,
-            "reason": reason,
-            "tool": event.tool_name,
-            "agent": event.agent_name,
-            "is_write": event.is_write,
-            "target_paths": event.target_paths,
-            "command": event.command,
-        },
-    )
-    if not allowed:
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": reason,
-                    }
-                }
-            )
-            + "\n"
-        )
-        sys.stderr.write(f"{reason}\n")
-        return 2
-    return 0
+from pilot.storage import read_json
 
 
 def _handle_eval(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> int:

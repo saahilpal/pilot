@@ -6,7 +6,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,14 +38,21 @@ class TestV16Round2Fixes(unittest.TestCase):
                         "tool_input": {"TargetFile": target},
                     }
                 )
-                err = io.StringIO()
-                with patch("sys.stdin", io.StringIO(payload)), redirect_stderr(err):
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    patch("sys.stdin", io.StringIO(payload)),
+                    redirect_stdout(out),
+                    redirect_stderr(err),
+                ):
                     rc = cli_main(["--root", str(root), "hook", "--app", "agy"])
                 self.assertEqual(
                     rc,
-                    2,
-                    f"write_to_file to {target} should be blocked (rc=2); stderr={err.getvalue()}",
+                    0,
+                    f"agy PreToolUse must exit 0 with deny JSON; stderr={err.getvalue()}",
                 )
+                decision = json.loads(out.getvalue())
+                self.assertEqual(decision.get("decision"), "deny")
+                self.assertTrue(decision.get("reason"))
 
     def test_symlink_inside_project_root_blocked_on_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

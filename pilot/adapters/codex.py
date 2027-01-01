@@ -88,9 +88,11 @@ class CodexAdapter(AppAdapter):
         agents_md = (
             "# Pilot (Codex CLI)\n\n"
             "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
+            "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship` (if `Ship`, run `pilot cycle new <ver>` first).\n"
+            "Before coding: research unknowns, complete `.agent/docs/01..04`, wait for user `'approve all 4 docs'`; never edit `.agent/approvals.json`.\n"
+            "In Build: `pilot team brief --agent <role> ...`, `pilot writer acquire <specialist>`, edit, then `pilot verify`.\n"
             "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
-            "Only one agent writes source code at a time. Never edit `.agent/approvals.json`.\n"
-            "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
+            "Only one agent writes source code at a time. No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
             "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
         from pilot.agents import load_roster

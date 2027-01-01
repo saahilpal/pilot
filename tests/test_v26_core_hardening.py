@@ -94,6 +94,7 @@ class TestV26CoreHardening(unittest.TestCase):
             a_after = json.loads(agy_hooks.read_text(encoding="utf-8"))
             self.assertEqual(a_after.get("permissions"), {"allow": ["Write"]})
             self.assertNotIn("hooks", a_after)
+            self.assertNotIn("pilot", a_after)
 
             # Fresh AGENTS.md with no user edits is unlinked
             self.assertFalse((root / "AGENTS.md").exists())

@@ -22,10 +22,10 @@
   },
   "agy": {
     "pre_tool_use_file_edits": true,
-    "pre_tool_use_mode": ".agents/hooks.json, fail-closed",
+    "pre_tool_use_mode": ".agents/hooks.json, exit 0 + decision allow/deny JSON",
     "agent_identity_in_hooks": "unverified",
     "option_card_tool": "ask_question",
-    "hooks_format": ".agents/hooks.json",
+    "hooks_format": ".agents/hooks.json (map[string]hookspec.Spec)",
     "synapse_mcp": "~/.gemini/antigravity/mcp_config.json",
     "low_confidence": [
       "agy hook payload agent identity field varies by host build"

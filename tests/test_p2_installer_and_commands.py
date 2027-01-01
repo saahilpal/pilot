@@ -208,6 +208,10 @@ class TestP2InstallerAndCommands(unittest.TestCase):
                     ):
                         rc_allow = cli_main(["--root", str(root), "hook", "--app", app])
                     self.assertEqual(rc_allow, 0)
+                    if app == "agy":
+                        self.assertEqual(
+                            json.loads(out.getvalue()).get("decision"), "allow"
+                        )
 
                     out, err = io.StringIO(), io.StringIO()
                     with (
@@ -216,7 +220,13 @@ class TestP2InstallerAndCommands(unittest.TestCase):
                         contextlib.redirect_stderr(err),
                     ):
                         rc_block = cli_main(["--root", str(root), "hook", "--app", app])
-                    self.assertEqual(rc_block, 2)
+                    if app == "agy":
+                        self.assertEqual(rc_block, 0)
+                        self.assertEqual(
+                            json.loads(out.getvalue()).get("decision"), "deny"
+                        )
+                    else:
+                        self.assertEqual(rc_block, 2)
 
 
 if __name__ == "__main__":

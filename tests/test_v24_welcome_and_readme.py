@@ -95,11 +95,9 @@ class TestV24WelcomeAndReadme(unittest.TestCase):
                 )
             self.assertEqual(rc, 0, buf.getvalue())
             payload = json.loads(buf.getvalue())
-            self.assertIn("15-role AI engineering team", payload["additionalContext"])
-            self.assertIn(
-                "/pilot help",
-                payload["hookSpecificOutput"]["additionalContext"],
-            )
+            msg = payload["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("15-role AI engineering team", msg)
+            self.assertIn("/pilot help", msg)
 
             write_json_atomic(
                 root / ".agent" / "state.json",

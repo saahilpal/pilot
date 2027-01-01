@@ -44,13 +44,13 @@ class GenericAdapter(AppAdapter):
         runner = hook_runner_prefix(python_cmd)
         rules_body = (
             "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists.\n"
-            "Note: This host has no native PreToolUse hooks; enforce Pilot rules via CLI:\n"
-            f"- Check status: `{runner} status`\n"
-            f"- Run doctor: `{runner} doctor`\n"
-            "- Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
-            "- Never run `pilot approve` as an agent. Only the human approves.\n"
-            "- No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
-            "- Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
+            "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship` (if `Ship`, run `pilot cycle new <ver>` first).\n"
+            "Before coding: research unknowns, complete `.agent/docs/01..04`, wait for user `'approve all 4 docs'` (never run `pilot approve`).\n"
+            f"In Build: `{runner} team brief`, `{runner} writer acquire <specialist>`, edit, then `{runner} verify`.\n"
+            f"No native PreToolUse hooks here; also verify with `{runner} status` and `{runner} doctor`.\n"
+            "Read `.agent/constitution.md`, `.agent/state.json`, and `.agent/decisions.json` first.\n"
+            "No stubs, TODOs, unused imports, silent excepts, duplicate helpers, or test gaming.\n"
+            "Say `NO — [evidence]` when a proposal breaks invariants or adds bloat; never agree to please.\n"
         )
         agents_md = f"# Pilot (Generic AGENTS.md + SKILL.md)\n\n{rules_body}"
         skill_md = (

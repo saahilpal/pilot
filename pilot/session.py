@@ -232,6 +232,16 @@ def _recommend_agent_for_prompt(agent_dir: Path, prompt_text: str) -> str:
     return "backend"
 
 
+_PHASE_PROCEDURES: dict[str, str] = {
+    "Discover": "research unknowns and draft 4 docs in .agent/docs/01..04",
+    "Document": "complete .agent/docs/01..04 and run blind vote before Approve",
+    "Approve": "ask human for 'approve all 4 docs' (never run pilot approve)",
+    "Build": "run `pilot team brief`, `pilot writer acquire <role>`, edit, then `pilot verify`",
+    "Verify": "run Quinn tests + Mike red-team (.agent/vault/) before Ship",
+    "Ship": "cycle shipped; run `pilot cycle new <ver>` before coding",
+}
+
+
 def build_prompt_context(
     project_root: Path,
     prompt_text: str,
@@ -242,9 +252,13 @@ def build_prompt_context(
     state = read_json(agent_dir / "state.json", {})
     phase = state.get("phase") or "unknown"
     writer = state.get("single_writer_owner") or "none"
+    procedure = _PHASE_PROCEDURES.get(
+        phase, "follow Discover -> Document -> Approve -> Build -> Verify -> Ship"
+    )
 
     parts = [
         f"Phase: {phase} | Writer: {writer}",
+        f"Procedure: {procedure}",
         "Orchestrator: Maya (delegate to specialists; never write source directly as Maya)",
         f"RecommendedAgent: {_recommend_agent_for_prompt(agent_dir, prompt_text)}",
     ]

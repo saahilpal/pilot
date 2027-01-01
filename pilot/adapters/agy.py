@@ -21,18 +21,37 @@ class AgyAdapter(AppAdapter):
         )
 
     def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
-        tool_name = str(payload.get("tool_name") or payload.get("tool") or "")
-        params = payload.get("parameters") or payload.get("tool_input") or {}
+        tool_call = (
+            payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+        )
+        tool_name = str(
+            tool_call.get("name")
+            or payload.get("tool_name")
+            or payload.get("tool")
+            or ""
+        )
+        raw_params = (
+            tool_call.get("args")
+            if isinstance(tool_call.get("args"), dict)
+            else (payload.get("parameters") or payload.get("tool_input") or {})
+        )
+        params = raw_params if isinstance(raw_params, dict) else {}
         paths: list[str] = []
         for key in ("Path", "TargetFile", "file_path", "path"):
             if params.get(key):
                 paths.append(str(params[key]))
         command = str(params.get("CommandLine") or params.get("command") or "")
-        agent_name = str(payload.get("agent_name") or payload.get("role") or "main")
+        agent_name = str(
+            payload.get("agent_name")
+            or payload.get("subagent_type")
+            or payload.get("role")
+            or "main"
+        )
         return HookEvent(
             app="agy",
             lifecycle=str(
-                payload.get("lifecycle")
+                payload.get("hookEventName")
+                or payload.get("lifecycle")
                 or payload.get("hook_event_name")
                 or "PreToolUse"
             ),
@@ -48,20 +67,65 @@ class AgyAdapter(AppAdapter):
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:
         runner = hook_runner_prefix(python_cmd)
-        hook_cmd = f"{runner} hook --app agy"
         hooks = {
-            "fail_closed": True,
-            "hooks": {
-                "PreToolUse": [{"command": hook_cmd}],
-                "PostToolUse": [{"command": f"{runner} hook --app agy --post"}],
-                "UserPromptSubmit": [
-                    {"command": f"{runner} hook --app agy --user-prompt"}
-                ],
+            "pilot": {
+                "enabled": True,
                 "SessionStart": [
-                    {"command": f"{runner} hook --app agy --session-start"}
+                    {
+                        "type": "command",
+                        "command": f"{runner} hook --app agy --session-start",
+                        "timeout": 10,
+                    }
                 ],
-            },
+                "PreInvocation": [
+                    {
+                        "type": "command",
+                        "command": f"{runner} hook --app agy --user-prompt",
+                        "timeout": 10,
+                    }
+                ],
+                "PreToolUse": [
+                    {
+                        "matcher": "*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f"{runner} hook --app agy",
+                                "timeout": 10,
+                            }
+                        ],
+                    }
+                ],
+                "PostToolUse": [
+                    {
+                        "matcher": "*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f"{runner} hook --app agy --post",
+                                "timeout": 10,
+                            }
+                        ],
+                    }
+                ],
+                "Stop": [
+                    {
+                        "type": "command",
+                        "command": f"{runner} hook --app agy --stop",
+                        "timeout": 10,
+                    }
+                ],
+            }
         }
+        rules_md = (
+            "# Pilot Rules\n\n"
+            "Every user message routes to Maya (orchestrator-only); delegate coding/research/QA to specialists via `invoke_subagent`.\n"
+            "Phases: `Discover -> Document -> Approve -> Build -> Verify -> Ship`.\n"
+            f"If phase is `Ship`, run `{runner} cycle new <version>` before starting new work.\n"
+            "Before coding: research unknowns -> plan `.agent/docs/01..04` -> ask human for `'approve all 4 docs'`.\n"
+            f"In `Build`: run `{runner} team brief`, `{runner} writer acquire <specialist>`, edit, then `{runner} verify`.\n"
+            "Never run `pilot approve` or edit `.agent/approvals.json`. No stubs, TODOs, or duplicate helpers.\n"
+        )
         from pilot.commands import (
             PILOT_CHAT_COMMANDS,
             SLASH_COMMANDS,
@@ -70,6 +134,7 @@ class AgyAdapter(AppAdapter):
 
         files: dict[Path, str] = {
             project_root / ".agents" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
+            project_root / ".agents" / "rules" / "pilot.md": rules_md,
             project_root / ".agents" / "skills" / "pilot" / "SKILL.md": (
                 "---\nname: pilot\ndescription: Pilot orchestration and chat commands.\n---\n\n"
                 "# Pilot\n\n"

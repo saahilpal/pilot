@@ -156,6 +156,8 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     raw_agent = str(event.get("agent_name") or "main").strip().lower() or "main"
     agent_name = resolve_specialist_name(raw_agent)
     is_write = bool(event.get("is_write", False))
+    company = load_company_roster()
+    is_orchestrator_only = bool(company.get(raw_agent, {}).get("orchestrator_only", False))
 
     if command:
         if is_dangerous_command(command):
@@ -198,14 +200,21 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                     and "tests/" in norm_cmd
                 ):
                     return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
+                allowed_agent_pattern = (
+                    r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:(?:docs|notes|handoffs)/|meeting\.md\b)"
+                    if is_orchestrator_only
+                    else r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:docs|notes)/"
+                )
                 is_agent_doc_or_note = bool(
                     not re.search(r"(&&|\|\||;|\||`|\$\()", norm_cmd)
                     and not any(p in norm_cmd for p in ("src/", "pilot/", "tests/"))
-                    and re.search(
-                        r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:docs|notes)/",
-                        norm_cmd,
-                    )
+                    and re.search(allowed_agent_pattern, norm_cmd)
                 )
+                if is_orchestrator_only and not is_agent_doc_or_note:
+                    return (
+                        False,
+                        f"Agent '{raw_agent}' is orchestrator-only; delegate source edits to a specialist.",
+                    )
                 if not is_agent_doc_or_note:
                     state = read_json(project_root / ".agent" / "state.json", {})
                     phase = state.get("phase", "Discover")
@@ -281,11 +290,23 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                     "Default agent 'main' cannot modify tests/; use 'tester' (Sara/Sam).",
                 )
 
-    company = load_company_roster()
+    if is_orchestrator_only and _is_source_write(target_paths):
+        return (
+            False,
+            f"Agent '{raw_agent}' is orchestrator-only; delegate source edits to a specialist.",
+        )
+
     roster = load_roster()
     write_paths: list[str] | None = None
     if raw_agent in company and "write_paths" in company[raw_agent]:
         write_paths = list(company[raw_agent].get("write_paths", []))
+    elif is_orchestrator_only:
+        write_paths = [
+            ".agent/docs/",
+            ".agent/notes/",
+            ".agent/handoffs/",
+            ".agent/meeting.md",
+        ]
     elif agent_name in roster:
         write_paths = list(roster[agent_name].get("write_paths", []))
 
