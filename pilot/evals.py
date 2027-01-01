@@ -6,10 +6,12 @@ import ast
 import copy
 import json
 import random
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -335,4 +337,116 @@ def run_mutation_eval(
         "survived": survived,
         "mutation_score": round(killed / total, 3) if total else 0.0,
         "details": details,
+    }
+
+
+def run_demo_playground() -> dict[str, Any]:
+    """Run a 5-second isolated sandbox demo of Pilot's core safety and verify loop."""
+    from pilot.agents import build_handoff_brief
+    from pilot.handlers.writer import acquire_writer_lock
+    from pilot.session import setup_auto
+    from pilot.state_machine import start_hotfix
+    from pilot.verifier import run_verifier
+
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "src").mkdir(parents=True)
+        (root / "tests").mkdir(parents=True)
+        (root / "src" / "__init__.py").write_text("", encoding="utf-8")
+        (root / "src" / "app.py").write_text(
+            "def add(a: int, b: int) -> int:\n    return a + b\n",
+            encoding="utf-8",
+        )
+        (root / "tests" / "test_app.py").write_text(
+            "import unittest\nfrom src.app import add\n\n\n"
+            "class TestApp(unittest.TestCase):\n"
+            "    def test_add(self) -> None:\n"
+            "        self.assertEqual(add(2, 3), 5)\n",
+            encoding="utf-8",
+        )
+        for git_cmd in (
+            ["git", "init"],
+            ["git", "config", "user.email", "demo@pilot.local"],
+            ["git", "config", "user.name", "Pilot Demo"],
+            ["git", "add", "."],
+            ["git", "commit", "-m", "demo init"],
+        ):
+            subprocess.run(
+                git_cmd, cwd=str(root), capture_output=True, text=True, check=False
+            )
+
+        global_dir = root / ".global_agent"
+        setup_res = setup_auto(root, use_case="quick-fix", global_dir=global_dir)
+        init_step = {
+            "ok": bool(setup_res.get("setup_done")),
+            "phase": setup_res.get("phase"),
+            "stack": setup_res.get("detected_stack"),
+        }
+
+        hotfix_state = start_hotfix(root / ".agent", note="demo-playground")
+        hotfix_step = {
+            "ok": hotfix_state.get("phase") == "Build",
+            "phase": hotfix_state.get("phase"),
+            "hotfix": bool(hotfix_state.get("hotfix")),
+        }
+
+        brief = build_handoff_brief(
+            "backend",
+            objective="Fix add() in src/app.py",
+            output_format="Summary",
+            shared_files=["src/app.py"],
+            project_root=root,
+            global_dir=global_dir,
+        )
+        _, writer_err = acquire_writer_lock(root / ".agent", "backend")
+
+        tg_ok, tg_reason = evaluate_hook_policy(
+            root,
+            {
+                "agent_name": "backend",
+                "is_write": True,
+                "target_paths": ["tests/test_app.py"],
+            },
+        )
+        blocked_test_gaming = {"blocked": not tg_ok, "reason": tg_reason}
+
+        gr_ok, gr_reason = evaluate_hook_policy(
+            root,
+            {
+                "agent_name": "backend",
+                "is_write": False,
+                "command": "git reset --hard",
+            },
+        )
+        blocked_git_reset = {"blocked": not gr_ok, "reason": gr_reason}
+
+        verify_res = run_verifier(
+            root,
+            commands=[f"{shlex.quote(sys.executable)} -m unittest discover -s tests -q"],
+            use_sandbox=True,
+        )
+        sandboxed_verify = {
+            "ok": bool(verify_res.get("ok")),
+            "status": verify_res.get("status"),
+        }
+
+    elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
+    ok = (
+        init_step["ok"]
+        and hotfix_step["ok"]
+        and bool(brief.get("agent"))
+        and writer_err is None
+        and blocked_test_gaming["blocked"]
+        and blocked_git_reset["blocked"]
+        and sandboxed_verify["ok"]
+    )
+    return {
+        "ok": ok,
+        "init": init_step,
+        "hotfix": hotfix_step,
+        "blocked_test_gaming": blocked_test_gaming,
+        "blocked_git_reset": blocked_git_reset,
+        "sandboxed_verify": sandboxed_verify,
+        "elapsed_ms": elapsed_ms,
     }

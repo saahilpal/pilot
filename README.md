@@ -6,9 +6,11 @@
 
 **Stop letting AI coding agents grade their own homework.**
 
+> **GSTACK + GSD + Superpowers — enforced by OS sandboxes and PreToolUse hooks, not prompt wishes.**
+
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20dependencies-brightgreen.svg)](pyproject.toml)
-[![150 Tests Passing](https://img.shields.io/badge/tests-150%20passing-brightgreen.svg)](#core-capabilities--cli-reference)
+[![223 Tests Passing](https://img.shields.io/badge/tests-223%20passing-brightgreen.svg)](#core-capabilities--cli-reference)
 [![Security Mutation Score 1.0](https://img.shields.io/badge/security.py%20mutation-1.0-brightgreen.svg)](#core-capabilities--cli-reference)
 [![MIT License](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
 [![macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#compatibility-security-boundaries--license)
@@ -36,6 +38,14 @@ Verify environment, hook enforcement, and state seal health:
 ```bash
 pilot doctor
 ```
+
+### Try in 5 Seconds (Zero Repo Changes)
+
+```bash
+pilot demo
+```
+
+Spins up a temporary throwaway repo, demonstrates `PreToolUse` blocking `tests/` tampering + `git reset --hard`, and runs sandboxed `pilot verify` without touching your repo.
 
 ---
 
@@ -157,9 +167,12 @@ Every specialist enforces `NO — [evidence]` when a proposal breaks invariants 
 
 - `pilot init` — Install native host hooks (`claude`, `codex`, `agy`) or prompt-only `generic` `AGENTS.md` fallback and run auto setup.
 - `pilot doctor` — Check Python, PATH, git, seal integrity (`.state.seal.json`), and host hook enforcement.
+- `pilot demo` — Spin up a temporary throwaway repo, demonstrate `PreToolUse` blocking `tests/` tampering + `git reset --hard`, and run sandboxed `pilot verify` without touching your repo.
+- `pilot update` — Normalize the install manifest and re-install host hook configurations.
+- `pilot cycle hotfix` — Start a fast-path hotfix cycle (`--note` supported).
 - `pilot worktree create|merge|drop <name>` — Manage isolated `git worktree` sandboxes for parallel-safe builds.
 - `pilot sandbox [--allow-network] <cmd>` — Execute commands inside an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux, clean-env fallback elsewhere) with secret stripping.
-- `pilot verify` — Run the full verification gate (inside `sandbox-exec` / `bwrap` on POSIX): unit tests (`150/150`), seal check, and project-wide AST AI slop scan.
+- `pilot verify` — Run the full verification gate (inside `sandbox-exec` / `bwrap` on POSIX): unit tests (`223/223`), seal check, and project-wide AST AI slop scan. `Stop` hooks enforce `pilot verify` before finishing `Build` on `claude`, `codex`, and `agy`.
 - `pilot eval mutate|bench|fuzz|replay` — Run `pilot/security.py` mutation testing (`1.0` score), `4` deterministic policy checks (`bench`, not a full live LLM benchmark), 500-iteration hook fuzzer, and trajectory replay.
 - `pilot impact <file>` — Analyze AST reverse-impact blast radius before editing a module.
 - `pilot diff-preview` — Summarize uncommitted changes grouped by `Core`, `Tests`, `Docs`, and `Config`.

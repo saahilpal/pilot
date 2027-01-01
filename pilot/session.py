@@ -351,6 +351,7 @@ def record_prompt_cache(
     *,
     session_id: str = "default",
     last_prompt_sha: str | None = None,
+    handover_nudged: bool | None = None,
 ) -> dict[str, Any]:
     """Persist prompt-context fingerprint to .agent/.prompt_cache.json."""
     agent_dir = project_root / ".agent"
@@ -361,6 +362,8 @@ def record_prompt_cache(
         fp["repo_map_sha"] = hashlib.sha256(repo_map.encode("utf-8")).hexdigest()[:16]
     if last_prompt_sha is not None:
         fp["last_prompt_sha"] = last_prompt_sha
+    if handover_nudged is not None:
+        fp["handover_nudged"] = handover_nudged
     write_json_atomic(agent_dir / _PROMPT_CACHE_FILE, fp)
     return fp
 
@@ -605,6 +608,19 @@ def process_user_prompt_hook(
     repo_changed = bool(
         cached is not None and cached.get("repo_map_sha") != cur_fp.get("repo_map_sha")
     )
+    already_nudged = bool(
+        cached is not None
+        and cached.get("session_id", "default") == session_id
+        and cached.get("handover_nudged")
+    )
+    run_id = read_json(agent_dir / "state.json", {}).get("active_run_id", "default")
+    events_path = agent_dir / "runs" / run_id / "events.jsonl"
+    nudge_handover = (
+        not already_nudged
+        and events_path.is_file()
+        and events_path.stat().st_size > 32768
+    )
+    handover_flag: bool | None = True if (already_nudged or nudge_handover) else None
     if same_session and not chat_cmd and not has_approve:
         ctx = build_prompt_context(
             root,
@@ -615,20 +631,27 @@ def process_user_prompt_hook(
             include_skills_and_episodes=prompt_changed,
             sync_skills=True,
         )
-        if repo_changed or prompt_changed:
+        if repo_changed or prompt_changed or nudge_handover:
             record_prompt_cache(
                 root,
                 session_id=session_id,
                 last_prompt_sha=prompt_sha
                 or (cached.get("last_prompt_sha") if cached else ""),
+                handover_nudged=handover_flag,
             )
     else:
         ctx = build_prompt_context(
             root, prompt_text, include_repo_map=True, sync_skills=True
         )
         record_prompt_cache(
-            root, session_id=session_id, last_prompt_sha=prompt_sha
+            root,
+            session_id=session_id,
+            last_prompt_sha=prompt_sha,
+            handover_nudged=handover_flag,
         )
+    if nudge_handover:
+        cue = "Context high — run 'pilot docs handover' and open a fresh session."
+        ctx = f"{ctx}\n{cue}".strip()
 
     if chat_cmd:
         try:

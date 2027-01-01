@@ -64,6 +64,7 @@ class ClaudeAdapter(AppAdapter):
         prompt_cmd = f"{runner} hook --app claude --user-prompt"
         session_cmd = f"{runner} hook --app claude --session-start"
         subagent_cmd = f"{runner} hook --app claude --subagent-start"
+        stop_cmd = f"{runner} hook --app claude --stop"
         settings = {
             "hooks": {
                 "SessionStart": [
@@ -97,6 +98,11 @@ class ClaudeAdapter(AppAdapter):
                     {
                         "matcher": ".*",
                         "hooks": [{"type": "command", "command": post_cmd}],
+                    }
+                ],
+                "Stop": [
+                    {
+                        "hooks": [{"type": "command", "command": stop_cmd}],
                     }
                 ],
             }

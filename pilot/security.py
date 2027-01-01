@@ -88,6 +88,11 @@ _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"--no-verify\b"),
     re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+(/|\.)(\s|$)"),
     re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash)\b"),
+    re.compile(r"\bterraform\s+destroy\b"),
+    re.compile(r"\bkubectl\s+delete\b"),
+    re.compile(r"\baws\s+s3\s+rm\b[^\n]*--recursive\b"),
+    re.compile(r"\bdropdb\b"),
+    re.compile(r"\bdocker\s+system\s+prune\b[^\n]*(?:-af|-fa|--all[^\n]*--force|--force[^\n]*--all)"),
 )
 _LOCKED_PATH_PARTS = ("/.agent/policy/", "\\.agent\\policy\\", "policy.toml")
 _PROTECTED_STATE_FILES = frozenset(

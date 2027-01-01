@@ -156,23 +156,23 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
             state = read_json(eff_agent_dir / "state.json", {})
         except (json.JSONDecodeError, OSError):
             state = {}
+        needs_verify = (
+            not payload.get("stop_hook_active")
+            and not payload.get("continuationActive")
+            and state.get("phase") == "Build"
+            and bool(state.get("single_writer_owner"))
+            and not has_verify_pass_since_write(eff_agent_dir, state)
+        )
+        msg = "Run pilot verify before finishing Build."
         if is_agy:
-            should_continue = (
-                not payload.get("continuationActive")
-                and payload.get("terminationReason") == "NO_TOOL_CALL"
-                and state.get("phase") == "Build"
-                and bool(state.get("single_writer_owner"))
-                and not has_verify_pass_since_write(eff_agent_dir, state)
-            )
             out = (
-                {
-                    "decision": "continue",
-                    "reason": "Run pilot verify before finishing Build.",
-                }
-                if should_continue
+                {"decision": "continue", "reason": msg}
+                if (needs_verify and payload.get("terminationReason") == "NO_TOOL_CALL")
                 else {}
             )
             sys.stdout.write(json.dumps(out) + "\n")
+        elif getattr(args, "app", "") in ("claude", "codex") and needs_verify:
+            sys.stdout.write(json.dumps({"decision": "block", "reason": msg}) + "\n")
         return 0
 
     event = get_adapter(args.app).normalize_hook(payload)

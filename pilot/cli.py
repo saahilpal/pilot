@@ -345,6 +345,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sandbox.add_argument("--require-sandbox", action="store_true")
     p_sandbox.add_argument("--json", action="store_true")
     p_sandbox.add_argument("cmd", nargs=argparse.REMAINDER)
+
+    sub.add_parser("demo", help="Run 5-second sandboxed Pilot playground").add_argument("--json", action="store_true")
     return parser
 
 

@@ -79,6 +79,7 @@ class CodexAdapter(AppAdapter):
         post_cmd = f"{runner} hook --app codex --post"
         prompt_cmd = f"{runner} hook --app codex --user-prompt"
         session_cmd = f"{runner} hook --app codex --session-start"
+        stop_cmd = f"{runner} hook --app codex --stop"
 
         def _matcher_group(command: str) -> list[dict[str, Any]]:
             return [
@@ -91,6 +92,7 @@ class CodexAdapter(AppAdapter):
                 "UserPromptSubmit": _matcher_group(prompt_cmd),
                 "PreToolUse": _matcher_group(hook_cmd),
                 "PostToolUse": _matcher_group(post_cmd),
+                "Stop": _matcher_group(stop_cmd),
             }
         }
         config_toml = (

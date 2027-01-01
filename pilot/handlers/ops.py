@@ -203,4 +203,16 @@ def dispatch_ops_command(
         )
         emit("compact", True, {"events": ev_res, "episodes": ep_res}, as_json=as_json)
         return 0
+    if cmd == "demo":
+        from pilot.evals import run_demo_playground
+
+        res = run_demo_playground()
+        emit(
+            "demo",
+            bool(res.get("ok")),
+            res,
+            None if res.get("ok") else "Demo playground failed",
+            as_json=as_json,
+        )
+        return 0 if res.get("ok") else 1
     return None
