@@ -27,10 +27,19 @@ def _seatbelt_profile(resolved_root: Path, *, allow_network: bool) -> str:
     escaped_hooks = (
         str(resolved_root / ".git" / "hooks").replace("\\", "\\\\").replace('"', '\\"')
     )
-    home = Path.home()
+    home = Path.home().resolve()
     sensitive_reads = " ".join(
         f'(subpath "{str(home / d).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}")'
-        for d in (".ssh", ".aws", ".gnupg")
+        for d in (
+            ".ssh",
+            ".aws",
+            ".gnupg",
+            ".kube",
+            ".docker",
+            ".npmrc",
+            ".pypirc",
+            ".git-credentials",
+        )
     )
     parts = [
         "(version 1)",
@@ -60,9 +69,10 @@ def run_sandboxed(
     if require_sandbox and backend is None:
         raise RuntimeError("No OS sandbox backend available.")
 
-    already_sandboxed = backend is not None and os.environ.get("PILOT_SANDBOXED") in (
-        "1",
-        backend,
+    already_sandboxed = (
+        not require_sandbox
+        and backend is not None
+        and os.environ.get("PILOT_SANDBOXED") in ("1", backend)
     )
     child_env = build_clean_env()
 

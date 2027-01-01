@@ -133,7 +133,7 @@ _PILOT_BLOCK_RE = re.compile(
     r"<!-- PILOT:START -->.*?<!-- PILOT:END -->\n?", re.DOTALL
 )
 _ORPHAN_PILOT_START_RE = re.compile(
-    r"<!-- PILOT:START -->[ \t]*\n*(?=(?:(?!<!-- PILOT:END -->).)*(?:<!-- PILOT:START -->|\Z))",
+    r"<!-- PILOT:START -->[ \t\r\n]*(?=(?:(?!<!-- PILOT:END -->).)*(?:<!-- PILOT:START -->|\Z))",
     re.DOTALL,
 )
 _LEGACY_PILOT_BLOCK_RE = re.compile(
@@ -389,7 +389,8 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
         existed = bool(entry.get("existed"))
 
         if rel_posix in _MERGE_PILOT_MD_PATHS and target.exists():
-            stripped = _PILOT_BLOCK_RE.sub("", target.read_text(encoding="utf-8")).strip()
+            stripped = _PILOT_BLOCK_RE.sub("", target.read_text(encoding="utf-8"))
+            stripped = _ORPHAN_PILOT_START_RE.sub("", stripped).strip()
             if bak is not None:
                 bak.unlink(missing_ok=True)
             if not existed and not stripped:
@@ -430,6 +431,10 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
             target.unlink()
             removed.append(str(target))
 
+    from pilot.skills import sync_active_skills
+
+    sync_active_skills(project_root, [])
+    (mdir / ".loaded_skills.json").unlink(missing_ok=True)
     manifest_path.unlink(missing_ok=True)
     for rel_dir in (
         ".claude/commands",
@@ -458,6 +463,47 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
             except OSError:
                 pass
     return {"restored": restored, "removed": removed}
+
+
+def update_apps(
+    project_root: Path,
+    global_dir: Path | None = None,
+    manifest_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Normalize install-manifest.json to project_root and re-run install_apps."""
+    root_res = project_root.resolve()
+    mdir = (root_res / ".agent") if manifest_dir is None else manifest_dir
+    manifest_path = mdir / "install-manifest.json"
+    manifest = read_json(manifest_path, None)
+    pruned = 0
+    apps: list[str] = []
+    if isinstance(manifest, dict):
+        kept: list[dict[str, Any]] = []
+        for entry in manifest.get("files", []):
+            raw_path = entry.get("path") if isinstance(entry, dict) else None
+            if not raw_path:
+                pruned += 1
+                continue
+            try:
+                Path(raw_path).resolve().relative_to(root_res)
+                kept.append(entry)
+            except ValueError:
+                pruned += 1
+        if pruned:
+            manifest["files"] = kept
+            write_json_atomic(manifest_path, manifest)
+        apps = [
+            str(a)
+            for a in manifest.get("apps", [])
+            if str(a) in SUPPORTED_APPS or str(a) == "generic"
+        ]
+    if not apps:
+        apps = detect_apps(project_root=project_root) or ["generic"]
+    res = install_apps(
+        project_root, apps, manifest_dir=manifest_dir, global_dir=global_dir
+    )
+    res["pruned_manifest_entries"] = pruned
+    return res
 
 
 _WINDOWS_INCOMPATIBLE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (

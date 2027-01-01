@@ -103,9 +103,15 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     eff_root = _resolve_hook_root(root, payload)
     eff_agent_dir = agent_dir if eff_root == root else (eff_root / ".agent")
 
+    session_id = str(
+        payload.get("session_id") or payload.get("conversationId") or "default"
+    )
+
     if is_session_start:
         out = _hook_ctx_out(
-            is_agy, "SessionStart", build_session_start_context(eff_root)
+            is_agy,
+            "SessionStart",
+            build_session_start_context(eff_root, session_id=session_id),
         )
         sys.stdout.write(json.dumps(out) + "\n")
         return 0
@@ -130,7 +136,9 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
             or payload.get("prompt")
             or ""
         )
-        ctx = process_user_prompt_hook(eff_root, eff_agent_dir, prompt_text)
+        ctx = process_user_prompt_hook(
+            eff_root, eff_agent_dir, prompt_text, session_id=session_id
+        )
         if is_agy:
             sys.stdout.write(json.dumps(_agy_system_msg(ctx) if ctx else {}) + "\n")
         elif ctx:

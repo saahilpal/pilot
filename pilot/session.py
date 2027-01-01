@@ -36,6 +36,42 @@ _RESEARCH_PROMPT_KEYWORDS = (
     "alternatives",
 )
 _TEST_PROMPT_KEYWORDS = ("test", "qa", "verify", "pytest", "unittest", "coverage")
+_FRONTEND_PROMPT_KEYWORDS = (
+    "ui",
+    "ux",
+    "css",
+    "frontend",
+    "react",
+    "component",
+    "layout",
+    "html",
+    "style",
+    "page",
+)
+_DOCS_PROMPT_KEYWORDS = (
+    "doc",
+    "docs",
+    "spec",
+    "prd",
+    "design doc",
+    "01-",
+    "02-",
+    "03-",
+    "04-",
+    "readme",
+    "handover",
+)
+_SECURITY_PROMPT_KEYWORDS = (
+    "security",
+    "red",
+    "red-team",
+    "vuln",
+    "xss",
+    "sqli",
+    "auth",
+    "audit",
+    "secret",
+)
 
 WELCOME_GUIDE = (
     "Pilot runs a 15-role AI engineering team led by Maya (PM) and Sam (EM).\n"
@@ -48,6 +84,20 @@ WELCOME_GUIDE = (
 def build_welcome_guide() -> str:
     """Return the compact, screen-reader-friendly Pilot welcome and chat guide."""
     return WELCOME_GUIDE
+
+
+def _read_git_head(repo_root: Path) -> str:
+    """Return short git HEAD commit SHA, or 'none' if unavailable."""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return "none"
+    return proc.stdout.strip() or "none"
 
 
 def _read_git_log(repo_root: Path, max_count: int = 5) -> list[str]:
@@ -222,14 +272,29 @@ def setup_auto(
 
 
 def _recommend_agent_for_prompt(agent_dir: Path, prompt_text: str) -> str:
-    """Return recommended specialist hint for prompt_text."""
+    """Return phase-aware recommended specialist hint for prompt_text."""
     low = prompt_text.lower()
+    state = read_json(agent_dir / "state.json", {})
+    phase = str(state.get("phase") or "")
     experts_dir = agent_dir / "experts"
     experts_empty = not experts_dir.is_dir() or not any(experts_dir.iterdir())
-    if any(kw in low for kw in _RESEARCH_PROMPT_KEYWORDS) or experts_empty:
+
+    if phase in ("Discover", "Document"):
+        if any(kw in low for kw in _DOCS_PROMPT_KEYWORDS):
+            return "docs"
+        return "researcher"
+    if phase == "Verify":
+        if any(kw in low for kw in _SECURITY_PROMPT_KEYWORDS):
+            return "security"
+        return "tester"
+    if any(kw in low for kw in _RESEARCH_PROMPT_KEYWORDS) or (
+        phase != "Build" and experts_empty
+    ):
         return "researcher"
     if any(kw in low for kw in _TEST_PROMPT_KEYWORDS):
         return "tester"
+    if any(kw in low for kw in _FRONTEND_PROMPT_KEYWORDS):
+        return "frontend"
     return "backend"
 
 
@@ -247,12 +312,17 @@ _PROMPT_CACHE_FILE = ".prompt_cache.json"
 
 
 def _prompt_state_fingerprint(
-    project_root: Path, *, compute_repo_sha: bool = True
+    project_root: Path,
+    *,
+    compute_repo_sha: bool = True,
+    session_id: str = "default",
 ) -> dict[str, Any]:
     """Return current prompt-context state fingerprint."""
     agent_dir = project_root / ".agent"
     state = read_json(agent_dir / "state.json", {})
     fp: dict[str, Any] = {
+        "session_id": session_id,
+        "git_head": _read_git_head(project_root),
         "phase": state.get("phase") or "unknown",
         "writer": state.get("single_writer_owner") or "none",
         "setup_done": bool(state.get("setup_done")),
@@ -264,13 +334,21 @@ def _prompt_state_fingerprint(
 
 
 def record_prompt_cache(
-    project_root: Path, repo_map: str | None = None
+    project_root: Path,
+    repo_map: str | None = None,
+    *,
+    session_id: str = "default",
+    last_prompt_sha: str | None = None,
 ) -> dict[str, Any]:
     """Persist prompt-context fingerprint to .agent/.prompt_cache.json."""
     agent_dir = project_root / ".agent"
-    fp = _prompt_state_fingerprint(project_root, compute_repo_sha=repo_map is None)
+    fp = _prompt_state_fingerprint(
+        project_root, compute_repo_sha=repo_map is None, session_id=session_id
+    )
     if repo_map is not None:
         fp["repo_map_sha"] = hashlib.sha256(repo_map.encode("utf-8")).hexdigest()[:16]
+    if last_prompt_sha is not None:
+        fp["last_prompt_sha"] = last_prompt_sha
     write_json_atomic(agent_dir / _PROMPT_CACHE_FILE, fp)
     return fp
 
@@ -283,6 +361,7 @@ def build_prompt_context(
     include_repo_map: bool = True,
     include_welcome: bool = True,
     compact_delta: bool = False,
+    include_skills_and_episodes: bool = False,
 ) -> str:
     """Build a compact (<2 KB) prompt context or tiny (<250 B) delta when cached."""
     agent_dir = project_root / ".agent"
@@ -290,8 +369,35 @@ def build_prompt_context(
     phase = state.get("phase") or "unknown"
     writer = state.get("single_writer_owner") or "none"
     rec_agent = _recommend_agent_for_prompt(agent_dir, prompt_text)
+    skill_query = prompt_text.strip() or str(state.get("detected_stack") or "pilot")
+    skill_dirs = [
+        project_root / ".agents" / "skills",
+        project_root / "skills",
+        Path.home() / ".agent" / "skills",
+        Path(__file__).resolve().parent / "data" / "skills",
+    ]
     if compact_delta:
-        delta = f"Phase: {phase} | Writer: {writer} | RecommendedAgent: {rec_agent}"
+        parts = [f"Phase: {phase} | Writer: {writer} | RecommendedAgent: {rec_agent}"]
+        if include_skills_and_episodes:
+            matched_skills = find_skills(skill_query, skill_dirs, limit=3)
+            if matched_skills:
+                skill_items = ", ".join(
+                    f"{m['name']} ({m['path']})" for m in matched_skills
+                )
+                parts.append(f"Skills: {skill_items}")
+            episodes = replay_relevant_episodes(agent_dir, prompt_text, limit=2)
+            if episodes:
+                ep_lines = ["Relevant episodes:"]
+                for ep in episodes:
+                    task = str(ep.get("task", ""))[:80]
+                    fix = str(ep.get("fix_summary") or ep.get("fix") or "")[:80]
+                    ep_lines.append(f"- {task}: {fix}")
+                parts.append("\n".join(ep_lines))
+        if include_repo_map:
+            repo_map = build_ranked_repo_map(project_root, max_bytes=1024).strip()
+            if repo_map:
+                parts.append(f"Repo map:\n{repo_map}")
+        delta = "\n".join(parts)
         encoded_delta = delta.encode("utf-8")
         if len(encoded_delta) > max_bytes:
             return encoded_delta[:max_bytes].decode("utf-8", errors="ignore").rstrip()
@@ -310,13 +416,6 @@ def build_prompt_context(
     if include_welcome and not state.get("setup_done"):
         parts.append(WELCOME_GUIDE)
 
-    skill_query = prompt_text.strip() or str(state.get("detected_stack") or "pilot")
-    skill_dirs = [
-        project_root / ".agents" / "skills",
-        project_root / "skills",
-        Path.home() / ".agent" / "skills",
-        Path(__file__).resolve().parent / "data" / "skills",
-    ]
     matched_skills = find_skills(skill_query, skill_dirs, limit=3)
     if matched_skills:
         skill_items = ", ".join(f"{m['name']} ({m['path']})" for m in matched_skills)
@@ -343,11 +442,11 @@ def build_prompt_context(
     return ctx
 
 
-def build_session_start_context(root: Path) -> str:
+def build_session_start_context(root: Path, *, session_id: str = "default") -> str:
     """Build SessionStart context with full repo map and record .prompt_cache.json."""
     meta = session_start(root)
     parts = [build_prompt_context(root, "", include_repo_map=True)]
-    record_prompt_cache(root)
+    record_prompt_cache(root, session_id=session_id, last_prompt_sha="")
     if meta.get("setup_prompt"):
         parts.append(f"Setup: {meta['setup_prompt']}")
     git_log = meta.get("git_log") or []
@@ -388,7 +487,11 @@ def build_subagent_start_context(root: Path, payload: dict[str, Any]) -> str:
 
 
 def process_user_prompt_hook(
-    root: Path, agent_dir: Path, prompt_text: str
+    root: Path,
+    agent_dir: Path,
+    prompt_text: str,
+    *,
+    session_id: str = "default",
 ) -> str:
     """Process UserPromptSubmit approvals, slash commands, and delta prompt context."""
     low = prompt_text.strip().lower()
@@ -401,7 +504,7 @@ def process_user_prompt_hook(
     )
     direct_approve = bool(
         re.search(
-            r"(?:^|[.!\n]\s*)(?:please\s+|i\s+)?approve\b",
+            r"^\s*(?:please\s+|i\s+)?approve(?:\s+all\s+4\s+docs|\s+all\s+docs|(?:(?:\s+|,\s*)0[1-4]-[a-z-]+(?:\.md)?)+)\s*[.!]?\s*$",
             low,
         )
     )
@@ -409,7 +512,11 @@ def process_user_prompt_hook(
         if "approve all 4 docs" in low or "approve all docs" in low:
             targets = list(REQUIRED_DOCS)
         else:
-            targets = [doc for doc in REQUIRED_DOCS if doc in low]
+            targets = [
+                doc
+                for doc in REQUIRED_DOCS
+                if doc in low or doc.removesuffix(".md") in low
+            ]
     else:
         targets = []
     if targets:
@@ -441,24 +548,51 @@ def process_user_prompt_hook(
         except (OSError, ValueError):
             cached = None
 
-    cur_fp = _prompt_state_fingerprint(root, compute_repo_sha=False)
-    same_state = (
+    cur_fp = _prompt_state_fingerprint(
+        root, compute_repo_sha=True, session_id=session_id
+    )
+    same_session = (
         cached is not None
+        and cached.get("session_id", "default") == session_id
+        and cached.get("git_head") == cur_fp["git_head"]
         and cached.get("phase") == cur_fp["phase"]
         and cached.get("writer") == cur_fp["writer"]
         and bool(cached.get("setup_done")) == cur_fp["setup_done"]
     )
-    if same_state and not chat_cmd and not has_approve:
+    prompt_sha = (
+        hashlib.sha256(prompt_text.strip().encode("utf-8")).hexdigest()[:16]
+        if prompt_text.strip()
+        else ""
+    )
+    prompt_changed = (
+        bool(prompt_sha) and prompt_sha != cached.get("last_prompt_sha")
+        if cached is not None
+        else bool(prompt_sha)
+    )
+    repo_changed = bool(
+        cached is not None and cached.get("repo_map_sha") != cur_fp.get("repo_map_sha")
+    )
+    if same_session and not chat_cmd and not has_approve:
         ctx = build_prompt_context(
             root,
             prompt_text,
-            include_repo_map=False,
+            include_repo_map=repo_changed,
             include_welcome=False,
             compact_delta=True,
+            include_skills_and_episodes=prompt_changed,
         )
+        if repo_changed or prompt_changed:
+            record_prompt_cache(
+                root,
+                session_id=session_id,
+                last_prompt_sha=prompt_sha
+                or (cached.get("last_prompt_sha") if cached else ""),
+            )
     else:
         ctx = build_prompt_context(root, prompt_text, include_repo_map=True)
-        record_prompt_cache(root)
+        record_prompt_cache(
+            root, session_id=session_id, last_prompt_sha=prompt_sha
+        )
 
     if chat_cmd:
         try:

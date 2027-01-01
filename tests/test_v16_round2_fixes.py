@@ -23,7 +23,7 @@ class TestV16Round2Fixes(unittest.TestCase):
             root = Path(tmp)
             write_json_atomic(
                 root / ".agent" / "state.json",
-                {"phase": "Build", "single_writer_owner": "main"},
+                {"phase": "Build", "single_writer_owner": "backend"},
             )
             for target in (
                 ".agent/approvals.json",
@@ -61,7 +61,7 @@ class TestV16Round2Fixes(unittest.TestCase):
             (root / "src").mkdir(parents=True)
             write_json_atomic(
                 root / ".agent" / "state.json",
-                {"phase": "Build", "single_writer_owner": "main"},
+                {"phase": "Build", "single_writer_owner": "backend"},
             )
             outside = base / "outside_target.py"
             outside.write_text("SECRET = 'leak'\n", encoding="utf-8")

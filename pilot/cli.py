@@ -116,6 +116,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_uninst = sub.add_parser("uninstall")
     p_uninst.add_argument("--json", action="store_true")
 
+    p_update = sub.add_parser(
+        "update", help="Normalize install manifest and re-install host configs"
+    )
+    p_update.add_argument("--no-global", action="store_true")
+    p_update.add_argument("--json", action="store_true")
+
     p_hook = sub.add_parser("hook")
     p_hook.add_argument("--app", required=True)
     p_hook.add_argument("--post", action="store_true")

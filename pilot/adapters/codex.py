@@ -31,9 +31,10 @@ class CodexAdapter(AppAdapter):
         )
         args = raw_args if isinstance(raw_args, dict) else {}
         paths: list[str] = []
-        for key in ("path", "file_path", "file"):
-            if args.get(key):
-                paths.append(str(args[key]))
+        for key in ("path", "file_path", "file", "destination", "new_path", "target"):
+            val = args.get(key)
+            if val and str(val) not in paths:
+                paths.append(str(val))
         if tool_name == "apply_patch" and not paths:
             patch_text = str(
                 args.get("patch")
@@ -115,7 +116,7 @@ class CodexAdapter(AppAdapter):
             specialist_aliases,
             specialist_contract_lines,
         )
-        from pilot.skills import build_host_skill_files
+        from pilot.skills import PILOT_SKILL_MD
 
         files: dict[Path, str] = {
             project_root / ".codex" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
@@ -141,5 +142,7 @@ class CodexAdapter(AppAdapter):
                 f"developer_instructions = {json.dumps(dev_instructions)}\n"
             )
             files[project_root / ".codex" / "agents" / f"{name}.toml"] = toml_text
-        files.update(build_host_skill_files(project_root / ".agents" / "skills"))
+        files[project_root / ".agents" / "skills" / "pilot" / "SKILL.md"] = (
+            PILOT_SKILL_MD
+        )
         return files

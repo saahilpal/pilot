@@ -24,9 +24,19 @@ class ClaudeAdapter(AppAdapter):
         tool_name = str(payload.get("tool_name") or "")
         tool_input = payload.get("tool_input") or {}
         paths: list[str] = []
-        for key in ("file_path", "path", "notebook_path", "TargetFile", "Path"):
-            if tool_input.get(key):
-                paths.append(str(tool_input[key]))
+        for key in (
+            "file_path",
+            "path",
+            "notebook_path",
+            "TargetFile",
+            "Path",
+            "destination",
+            "new_path",
+            "target",
+        ):
+            val = tool_input.get(key)
+            if val and str(val) not in paths:
+                paths.append(str(val))
         command = str(tool_input.get("command") or tool_input.get("CommandLine") or "")
         agent_name = str(
             payload.get("agent_type")
@@ -112,7 +122,7 @@ class ClaudeAdapter(AppAdapter):
             SLASH_COMMANDS,
             render_slash_command_markdown,
         )
-        from pilot.skills import build_host_skill_files
+        from pilot.skills import PILOT_SKILL_MD
 
         files: dict[Path, str] = {
             project_root / ".claude" / "settings.json": json.dumps(settings, indent=2)
@@ -153,7 +163,9 @@ class ClaudeAdapter(AppAdapter):
                     skill_path_prefix=".claude/skills",
                 )
             )
-        files.update(build_host_skill_files(project_root / ".claude" / "skills"))
+        files[project_root / ".claude" / "skills" / "pilot" / "SKILL.md"] = (
+            PILOT_SKILL_MD
+        )
         for cmd in dict.fromkeys([*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS]):
             files[project_root / ".claude" / "commands" / f"{cmd}.md"] = (
                 render_slash_command_markdown(cmd)

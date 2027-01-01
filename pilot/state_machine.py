@@ -144,8 +144,13 @@ def transition_phase(
         state = read_json(agent_dir / "state.json", {})
         state["phase"] = target_phase
         if target_phase == "Build":
+            from pilot.verifier import snapshot_protected_tests
+
             state.setdefault("single_writer_owner", None)
             state["seal_required"] = True
+            state["protected_tests_baseline"] = snapshot_protected_tests(
+                agent_dir.parent
+            )
         write_json_atomic(agent_dir / "state.json", state)
         if target_phase == "Build":
             seal_state_files(agent_dir)

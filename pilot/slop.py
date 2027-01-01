@@ -70,6 +70,60 @@ def _unused_imports_py(tree: ast.AST, path: Path) -> list[tuple[str, int]]:
     return [(name, ln) for name, ln in imported.items() if name not in used]
 
 
+def _is_abstractmethod(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    for dec in node.decorator_list:
+        if isinstance(dec, ast.Name) and dec.id == "abstractmethod":
+            return True
+        if isinstance(dec, ast.Attribute) and dec.attr == "abstractmethod":
+            return True
+    return False
+
+
+def _is_empty_or_none_stmt(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Pass):
+        return True
+    if (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Constant)
+        and stmt.value.value is Ellipsis
+    ):
+        return True
+    if isinstance(stmt, ast.Return) and (
+        stmt.value is None
+        or (isinstance(stmt.value, ast.Constant) and stmt.value.value is None)
+    ):
+        return True
+    return False
+
+
+def _is_not_implemented_raise(stmt: ast.stmt) -> bool:
+    if not isinstance(stmt, ast.Raise) or stmt.exc is None:
+        return False
+    exc = stmt.exc
+    if isinstance(exc, ast.Name) and exc.id == "NotImplementedError":
+        return True
+    if (
+        isinstance(exc, ast.Call)
+        and isinstance(exc.func, ast.Name)
+        and exc.func.id == "NotImplementedError"
+    ):
+        return True
+    return False
+
+
+def _is_broad_except(node: ast.ExceptHandler) -> bool:
+    if node.type is None:
+        return True
+    if isinstance(node.type, ast.Name):
+        return node.type.id in {"Exception", "BaseException"}
+    if isinstance(node.type, ast.Tuple):
+        return any(
+            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
+            for elt in node.type.elts
+        )
+    return False
+
+
 def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     try:
@@ -94,6 +148,8 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
     if not is_test_or_cli:
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if _is_abstractmethod(node):
+                    continue
                 body = node.body
                 if (
                     body
@@ -104,13 +160,7 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
                     body = body[1:]
                 if len(body) == 1:
                     stmt = body[0]
-                    is_pass = isinstance(stmt, ast.Pass)
-                    is_ellipsis = (
-                        isinstance(stmt, ast.Expr)
-                        and isinstance(stmt.value, ast.Constant)
-                        and stmt.value.value is Ellipsis
-                    )
-                    if is_pass or is_ellipsis:
+                    if _is_empty_or_none_stmt(stmt) or _is_not_implemented_raise(stmt):
                         findings.append(
                             {
                                 "file": rel,
@@ -120,18 +170,8 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
                             }
                         )
             elif isinstance(node, ast.ExceptHandler):
-                is_broad = node.type is None or (
-                    isinstance(node.type, ast.Name)
-                    and node.type.id in {"Exception", "BaseException"}
-                )
-                is_empty = len(node.body) == 1 and (
-                    isinstance(node.body[0], ast.Pass)
-                    or (
-                        isinstance(node.body[0], ast.Expr)
-                        and isinstance(node.body[0].value, ast.Constant)
-                        and node.body[0].value.value is Ellipsis
-                    )
-                )
+                is_broad = _is_broad_except(node)
+                is_empty = len(node.body) == 1 and _is_empty_or_none_stmt(node.body[0])
                 if node.type is None or (is_broad and is_empty):
                     findings.append(
                         {
@@ -170,6 +210,136 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
                     "detail": line.strip(),
                 }
             )
+    return findings
+
+
+def _has_unjustified_skip(decorators: list[ast.expr]) -> bool:
+    for dec in decorators:
+        if isinstance(dec, ast.Attribute) and dec.attr == "skip":
+            return True
+        if isinstance(dec, ast.Name) and dec.id == "skip":
+            return True
+        if isinstance(dec, ast.Call):
+            is_skip = (
+                isinstance(dec.func, ast.Attribute) and dec.func.attr == "skip"
+            ) or (isinstance(dec.func, ast.Name) and dec.func.id == "skip")
+            if is_skip:
+                has_reason = any(
+                    isinstance(arg, ast.Constant)
+                    and isinstance(arg.value, str)
+                    and bool(arg.value.strip())
+                    for arg in dec.args
+                ) or any(
+                    kw.arg == "reason"
+                    and isinstance(kw.value, ast.Constant)
+                    and isinstance(kw.value.value, str)
+                    and bool(kw.value.value.strip())
+                    for kw in dec.keywords
+                )
+                if not has_reason:
+                    return True
+    return False
+
+
+def scan_test_gaming(repo_root: Path) -> list[dict[str, Any]]:
+    """Scan tests/ for empty test methods, bare assert True / assertTrue(True), or @unittest.skip without reason."""
+    tests_dir = repo_root / "tests"
+    if not tests_dir.is_dir():
+        return []
+    root_res = repo_root.resolve()
+    findings: list[dict[str, Any]] = []
+    for path in sorted(tests_dir.rglob("*.py")):
+        if any(part in _IGNORE_DIRS for part in path.parts):
+            continue
+        try:
+            rel = path.resolve().relative_to(root_res).as_posix()
+        except ValueError:
+            rel = path.name
+        src = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            tree = ast.parse(src, filename=str(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                if _has_unjustified_skip(node.decorator_list):
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": node.lineno,
+                            "kind": "unjustified_skip",
+                            "detail": f"@unittest.skip without reason on '{node.name}'",
+                        }
+                    )
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not node.name.startswith("test_"):
+                    continue
+                if _has_unjustified_skip(node.decorator_list):
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": node.lineno,
+                            "kind": "unjustified_skip",
+                            "detail": f"@unittest.skip without reason on '{node.name}'",
+                        }
+                    )
+                body = node.body
+                if (
+                    body
+                    and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)
+                ):
+                    body = body[1:]
+                if len(body) == 1 and (
+                    isinstance(body[0], ast.Pass)
+                    or (
+                        isinstance(body[0], ast.Expr)
+                        and isinstance(body[0].value, ast.Constant)
+                        and body[0].value.value is Ellipsis
+                    )
+                ):
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": node.lineno,
+                            "kind": "empty_test",
+                            "detail": f"Empty test '{node.name}'",
+                        }
+                    )
+                for sub in ast.walk(node):
+                    if (
+                        isinstance(sub, ast.Assert)
+                        and isinstance(sub.test, ast.Constant)
+                        and sub.test.value is True
+                    ):
+                        findings.append(
+                            {
+                                "file": rel,
+                                "line": sub.lineno,
+                                "kind": "trivial_assert",
+                                "detail": "Bare 'assert True'",
+                            }
+                        )
+                    elif (
+                        isinstance(sub, ast.Expr)
+                        and isinstance(sub.value, ast.Call)
+                        and isinstance(sub.value.func, ast.Attribute)
+                        and isinstance(sub.value.func.value, ast.Name)
+                        and sub.value.func.value.id == "self"
+                        and sub.value.func.attr == "assertTrue"
+                        and len(sub.value.args) == 1
+                        and isinstance(sub.value.args[0], ast.Constant)
+                        and sub.value.args[0].value is True
+                    ):
+                        findings.append(
+                            {
+                                "file": rel,
+                                "line": sub.lineno,
+                                "kind": "trivial_assert",
+                                "detail": "Trivial 'self.assertTrue(True)'",
+                            }
+                        )
     return findings
 
 

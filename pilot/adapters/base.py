@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -59,15 +60,18 @@ def hook_runner_prefix(python_cmd: str) -> str:
     return f"{python_cmd} -m pilot.cli"
 
 
-class AppAdapter:
+class AppAdapter(ABC):
     name: str = "base"
 
+    @abstractmethod
     def detect(self, home_dir: Path, project_root: Path) -> bool:
         raise NotImplementedError
 
+    @abstractmethod
     def normalize_hook(self, payload: dict[str, Any]) -> HookEvent:
         raise NotImplementedError
 
+    @abstractmethod
     def build_config_files(
         self, python_cmd: str, project_root: Path
     ) -> dict[Path, str]:

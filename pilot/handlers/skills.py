@@ -16,6 +16,7 @@ from pilot.skills import (
     scan_skill_content,
     screen_skill_metadata,
     switch_skills_for_task,
+    sync_active_skills,
     sync_repo_domain_skills_to_global,
 )
 from pilot.storage import read_json
@@ -23,12 +24,14 @@ from pilot.storage import read_json
 
 def _handle_skills(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> int:
     if args.skills_command == "switch":
-        emit(
-            "skills",
-            True,
-            switch_skills_for_task(args.task, args.agent, default_skill_dirs(root)),
-            as_json=as_json,
+        switched = switch_skills_for_task(
+            args.task, args.agent, default_skill_dirs(root)
         )
+        selected_names = [
+            str(s["name"]) for s in switched.get("selected", []) if s.get("name")
+        ]
+        switched["synced"] = sync_active_skills(root, selected_names)
+        emit("skills", True, switched, as_json=as_json)
         return 0
     if args.skills_command == "list":
         lock_data = read_json(agent_dir / "skills.lock", {"skills": {}})

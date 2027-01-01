@@ -134,7 +134,7 @@ class TestSecurityAndVerifier(unittest.TestCase):
             (root / "tests").mkdir()
             prot = root / "tests" / "test_keep.py"
             prot.write_text(
-                "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n",
+                "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
                 encoding="utf-8",
             )
 

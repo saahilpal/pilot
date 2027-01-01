@@ -12,7 +12,7 @@ from pilot.git_ops import list_changed_source_files
 from pilot.memory import promote_recent_failure_episode, record_episode
 from pilot.sandbox import detect_sandbox_backend, run_sandboxed
 from pilot.security import build_clean_env
-from pilot.slop import scan_ai_slop
+from pilot.slop import scan_ai_slop, scan_test_gaming
 from pilot.storage import (
     append_event,
     project_lock,
@@ -125,7 +125,9 @@ def run_verifier(
         )
 
     slop_findings = scan_ai_slop(repo_root)
-    slop_ok = len(slop_findings) == 0
+    gaming_findings = scan_test_gaming(repo_root)
+    combined_slop = slop_findings + gaming_findings
+    slop_ok = len(combined_slop) == 0
     if not slop_ok:
         all_ok = False
 
@@ -170,10 +172,10 @@ def run_verifier(
                 for r in results
                 if not r["ok"]
             ]
-            if slop_findings:
+            if combined_slop:
                 sig_parts.extend(
                     f"{f.get('file')}:{f.get('line')} {f.get('kind')}"
-                    for f in slop_findings[:5]
+                    for f in combined_slop[:5]
                 )
             record_episode(
                 agent_dir,
@@ -200,6 +202,7 @@ def run_verifier(
         "status": new_status,
         "results": results,
         "slop_ok": slop_ok,
-        "slop_findings": slop_findings[:20],
+        "slop_findings": combined_slop[:20],
+        "test_gaming_findings": gaming_findings[:20],
         "protected_test_violations": protected_violations,
     }

@@ -17,7 +17,11 @@ from pilot.cli import main as cli_main
 from pilot.handlers import default_skill_dirs, run_doctor
 from pilot.installer import _merge_pilot_markdown, install_apps, uninstall_apps
 from pilot.memory import record_episode, replay_relevant_episodes
-from pilot.skills import collect_role_skill_files, list_skills_by_team
+from pilot.skills import (
+    collect_role_skill_files,
+    list_skills_by_team,
+    sync_active_skills,
+)
 from pilot.storage import append_event, verify_event_chain, write_json_atomic
 
 
@@ -74,6 +78,13 @@ class TestV29V05HostsAndTokens(unittest.TestCase):
             self.assertIn("deslop", json.loads(backend_fm["skills"]))
 
             self.assertTrue(
+                (root / ".claude" / "skills" / "pilot" / "SKILL.md").is_file()
+            )
+            self.assertFalse(
+                (root / ".claude" / "skills" / "deslop" / "SKILL.md").exists()
+            )
+            sync_active_skills(root, ["deslop", "impeccable"])
+            self.assertTrue(
                 (root / ".claude" / "skills" / "deslop" / "SKILL.md").is_file()
             )
             self.assertTrue(
@@ -85,9 +96,6 @@ class TestV29V05HostsAndTokens(unittest.TestCase):
                     / "reference"
                     / "audit.md"
                 ).is_file()
-            )
-            self.assertTrue(
-                (root / ".claude" / "skills" / "pilot" / "SKILL.md").is_file()
             )
 
             settings = json.loads(
@@ -190,7 +198,21 @@ class TestV29V05HostsAndTokens(unittest.TestCase):
             )
             self.assertIn("Aliases: mike", sec_toml["description"])
             self.assertTrue(
+                (root / ".agents" / "skills" / "pilot" / "SKILL.md").is_file()
+            )
+            self.assertFalse(
+                (root / ".agents" / "skills" / "deslop" / "SKILL.md").exists()
+            )
+            sync_active_skills(root, ["deslop"])
+            self.assertTrue(
                 (root / ".agents" / "skills" / "deslop" / "SKILL.md").is_file()
+            )
+            sync_active_skills(root, [])
+            self.assertFalse(
+                (root / ".agents" / "skills" / "deslop" / "SKILL.md").exists()
+            )
+            self.assertTrue(
+                (root / ".agents" / "skills" / "pilot" / "SKILL.md").is_file()
             )
             self.assertIn(
                 ".codex/agents/<specialist>.toml",
@@ -472,7 +494,8 @@ class TestV29V05HostsAndTokens(unittest.TestCase):
                     res["always_loaded_bytes"][app],
                 )
 
-            # Installed .agents/skills/anti-sycophancy/SKILL.md must not clobber team="common"
+            # Dynamically loaded .agents/skills/anti-sycophancy/SKILL.md must not clobber team="common"
+            sync_active_skills(root, ["anti-sycophancy"])
             self.assertTrue(
                 (root / ".agents" / "skills" / "anti-sycophancy" / "SKILL.md").is_file()
             )

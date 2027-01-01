@@ -37,9 +37,18 @@ class AgyAdapter(AppAdapter):
         )
         params = raw_params if isinstance(raw_params, dict) else {}
         paths: list[str] = []
-        for key in ("Path", "TargetFile", "file_path", "path"):
-            if params.get(key):
-                paths.append(str(params[key]))
+        for key in (
+            "Path",
+            "TargetFile",
+            "file_path",
+            "path",
+            "destination",
+            "new_path",
+            "target",
+        ):
+            val = params.get(key)
+            if val and str(val) not in paths:
+                paths.append(str(val))
         command = str(params.get("CommandLine") or params.get("command") or "")
         agent_name = str(
             payload.get("agent_name")
@@ -137,7 +146,7 @@ class AgyAdapter(AppAdapter):
             SLASH_COMMANDS,
             render_slash_command_markdown,
         )
-        from pilot.skills import build_host_skill_files
+        from pilot.skills import PILOT_SKILL_MD
 
         files: dict[Path, str] = {
             project_root / ".agents" / "hooks.json": json.dumps(hooks, indent=2) + "\n",
@@ -201,7 +210,9 @@ class AgyAdapter(AppAdapter):
                     skill_path_prefix=".agents/skills",
                 )
             )
-        files.update(build_host_skill_files(project_root / ".agents" / "skills"))
+        files[project_root / ".agents" / "skills" / "pilot" / "SKILL.md"] = (
+            PILOT_SKILL_MD
+        )
         for cmd in dict.fromkeys([*SLASH_COMMANDS, *PILOT_CHAT_COMMANDS]):
             files[project_root / ".agents" / "workflows" / f"{cmd}.md"] = (
                 render_slash_command_markdown(cmd)

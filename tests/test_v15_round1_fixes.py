@@ -22,7 +22,7 @@ class TestV15Round1Fixes(unittest.TestCase):
             root = Path(tmp)
             write_json_atomic(
                 root / ".agent" / "state.json",
-                {"phase": "Build", "single_writer_owner": "main"},
+                {"phase": "Build", "single_writer_owner": "backend"},
             )
             for protected_target in (
                 ".agent/approvals.json",
@@ -52,7 +52,7 @@ class TestV15Round1Fixes(unittest.TestCase):
             root = Path(tmp)
             write_json_atomic(
                 root / ".agent" / "state.json",
-                {"phase": "Build", "single_writer_owner": "main"},
+                {"phase": "Build", "single_writer_owner": "backend"},
             )
             for agent in ("main", "nina"):
                 ok, reason = evaluate_hook_policy(

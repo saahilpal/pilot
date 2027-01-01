@@ -22,7 +22,7 @@ class TestV13ModularCliAndDefaultGuard(unittest.TestCase):
             root = Path(tmp)
             write_json_atomic(
                 root / ".agent" / "state.json",
-                {"phase": "Build", "single_writer_owner": "main"},
+                {"phase": "Build", "single_writer_owner": "backend"},
             )
 
             ok_test_write, reason_write = evaluate_hook_policy(
@@ -55,12 +55,26 @@ class TestV13ModularCliAndDefaultGuard(unittest.TestCase):
                     ok_hook, f"Expected {hook_cfg} write blocked for default main"
                 )
 
-            ok_src, reason_src = evaluate_hook_policy(
+            ok_src_main, reason_src_main = evaluate_hook_policy(
                 root,
                 {"is_write": True, "target_paths": ["src/app.py"]},
             )
+            self.assertFalse(
+                ok_src_main,
+                f"Expected src/app.py blocked for default main: {reason_src_main}",
+            )
+
+            ok_src_backend, reason_src_backend = evaluate_hook_policy(
+                root,
+                {
+                    "agent_name": "backend",
+                    "is_write": True,
+                    "target_paths": ["src/app.py"],
+                },
+            )
             self.assertTrue(
-                ok_src, f"Expected src/app.py allowed for main in Build: {reason_src}"
+                ok_src_backend,
+                f"Expected src/app.py allowed for backend in Build: {reason_src_backend}",
             )
 
     def test_pilot_init_installs_and_runs_setup_auto(self) -> None:

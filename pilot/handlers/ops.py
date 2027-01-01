@@ -9,7 +9,7 @@ from pilot import git_ops, session
 from pilot.commands import dispatch_slash_command
 from pilot.handlers import auto_checkpoint, emit
 from pilot.handlers.writer import handle_writer
-from pilot.installer import detect_apps, install_apps
+from pilot.installer import detect_apps, install_apps, update_apps
 from pilot.sandbox import handle_sandbox_command
 from pilot.state_machine import start_new_cycle
 from pilot.storage import compact_jsonl, read_json
@@ -50,6 +50,11 @@ def dispatch_ops_command(
             as_json=as_json,
             next_action="Run `pilot doctor` and `pilot setup --auto`",
         )
+        return 0
+    if cmd == "update":
+        gdir = None if getattr(args, "no_global", False) else (Path.home() / ".agent")
+        res = update_apps(root, global_dir=gdir)
+        emit("update", True, res, as_json=as_json, next_action="Run `pilot doctor`")
         return 0
     if cmd == "init":
         install_res = _run_install(

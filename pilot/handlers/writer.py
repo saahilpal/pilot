@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pilot.agents import validate_writer_agent
+from pilot.agents import get_specialist, validate_writer_agent
 from pilot.handlers import auto_checkpoint, emit
+from pilot.skills import sync_active_skills
 from pilot.storage import project_lock, read_json, write_json_atomic
 
 
@@ -66,6 +67,9 @@ def handle_writer(
             write_json_atomic(agent_dir / "state.json", state)
 
     if writer_cmd == "acquire":
+        spec = get_specialist(str(agent))
+        allowlist = [str(s) for s in spec.get("skills", []) if str(s) != "pilot"][:3]
+        synced_skills = sync_active_skills(agent_dir.parent, allowlist)
         auto_checkpoint(
             agent_dir,
             f"writer:acquire:{agent}",
@@ -75,7 +79,11 @@ def handle_writer(
         emit(
             "writer",
             True,
-            {"action": "acquire", "single_writer_owner": agent},
+            {
+                "action": "acquire",
+                "single_writer_owner": agent,
+                "synced_skills": synced_skills,
+            },
             as_json=as_json,
         )
     else:

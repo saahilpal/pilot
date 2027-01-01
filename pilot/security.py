@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import py_compile
 import re
 from pathlib import Path
@@ -55,6 +56,15 @@ _SHELL_SECRET_RE = re.compile(
 _SHELL_WRITE_RE = re.compile(
     r"(?:>|>>|<<|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\btouch\b|\bln\b|\bchmod\b|\bdd\b|\btruncate\b|\bpatch\b|\bgit\s+(?:apply|checkout|reset)\b|\bcurl\b[^\n;&|]*\s-o\b|\bwget\b[^\n;&|]*\s-O\b|\bpython\d*(?:\.\d+)?\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
 )
+_SHELL_MUTATE_CMD_RE = re.compile(
+    r"\b(?:mv|cp|rm|ln|rsync|tar|dd|truncate|install|sed|perl|ruby|awk)\b"
+)
+_PIPE_TO_INTERPRETER_RE = re.compile(
+    r"\|\s*(?:python\d*(?:\.\d+)?|node|perl|ruby|sh|bash|zsh)\b"
+)
+_SHELL_EXEC_C_RE = re.compile(r"\b(?:sh|bash|zsh)\s+-[a-zA-Z]*c\b")
+_PYTHON_STDIN_RE = re.compile(r"\bpython\d*(?:\.\d+)?\s+-(?:\s|$)")
+_TESTS_PATH_RE = re.compile(r"\btests(?:/|\b)")
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),
     re.compile(r"\bgit\s+push\b.*\s-f\b"),
@@ -72,6 +82,10 @@ _PROTECTED_STATE_FILES = frozenset(
         ".agent/approvals.json",
         ".agent/.state.seal.json",
     }
+)
+_PROTECTED_STATE_NAMES = frozenset(
+    {Path(sf).name for sf in _PROTECTED_STATE_FILES}
+    | {"events.jsonl", ".state.seal.json"}
 )
 
 
@@ -157,7 +171,23 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     agent_name = resolve_specialist_name(raw_agent)
     is_write = bool(event.get("is_write", False))
     company = load_company_roster()
+    roster = load_roster()
     is_orchestrator_only = bool(company.get(raw_agent, {}).get("orchestrator_only", False))
+    is_unknown_or_default = raw_agent != "user" and (
+        raw_agent == "main" or (raw_agent not in company and agent_name not in roster)
+    )
+    agent_write_paths: list[str] | None = None
+    if raw_agent in company and "write_paths" in company[raw_agent]:
+        agent_write_paths = list(company[raw_agent].get("write_paths", []))
+    elif is_orchestrator_only:
+        agent_write_paths = [
+            ".agent/docs/",
+            ".agent/notes/",
+            ".agent/handoffs/",
+            ".agent/meeting.md",
+        ]
+    elif agent_name in roster:
+        agent_write_paths = list(roster[agent_name].get("write_paths", []))
 
     if command:
         if is_dangerous_command(command):
@@ -174,15 +204,41 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 "Agents cannot run pilot approve, --signoff, --user-prompt, or record_user_approval; only the user can approve.",
             )
         if raw_agent != "user":
+            if raw_agent not in ("user", "maya", "sam"):
+                if re.search(r"\bwriter\s+release\b.*--force\b", command):
+                    return (
+                        False,
+                        f"Only 'maya', 'sam', or 'user' may run 'pilot writer release --force' (got '{raw_agent}').",
+                    )
+                m_acq = re.search(r"\bwriter\s+acquire\s+([^\s;&|]+)", command)
+                if m_acq:
+                    target_raw = m_acq.group(1).strip("\"'").lower()
+                    target_resolved = resolve_specialist_name(target_raw)
+                    if target_raw != raw_agent and target_resolved != agent_name:
+                        return (
+                            False,
+                            f"Agent '{raw_agent}' cannot acquire single-writer lock for '{m_acq.group(1)}'.",
+                        )
             if raw_agent != "mike" and ".agent/vault" in command.replace("\\", "/"):
                 return False, "Only 'mike' may access .agent/vault via shell command."
             if _SHELL_SECRET_RE.search(command) or any(
                 part in command.lower() for part in _SECRET_PATH_PARTS
             ):
                 return False, "Blocked shell access to secret path."
-            if _SHELL_WRITE_RE.search(command):
-                norm_cmd = command.replace("\\", "/")
-                if any(Path(sf).name in command for sf in _PROTECTED_STATE_FILES):
+            if _PIPE_TO_INTERPRETER_RE.search(command):
+                return False, "Blocked pipe-to-interpreter shell command."
+            if _SHELL_EXEC_C_RE.search(command):
+                return False, "Blocked inline shell -c execution."
+            if _PYTHON_STDIN_RE.search(command):
+                return False, "Blocked python stdin execution."
+
+            norm_cmd = command.replace("\\", "/")
+            is_shell_mutating = bool(
+                _SHELL_WRITE_RE.search(command)
+                or _SHELL_MUTATE_CMD_RE.search(command)
+            )
+            if is_shell_mutating:
+                if any(name in norm_cmd for name in _PROTECTED_STATE_NAMES):
                     return (
                         False,
                         "Blocked shell modification of protected .agent state file.",
@@ -196,23 +252,12 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                     )
                 ):
                     return False, "Blocked shell modification of protected host config."
-                if (
-                    agent_name
-                    in (
-                        "main",
-                        "backend",
-                        "frontend",
-                        "debugger",
-                        "refactor",
-                        "ai_ml",
-                    )
-                    and "tests/" in norm_cmd
-                ):
+                if agent_name != "tester" and _TESTS_PATH_RE.search(norm_cmd):
                     return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
                 allowed_agent_pattern = (
                     r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:(?:docs|notes|handoffs)/|meeting\.md\b)"
                     if is_orchestrator_only
-                    else r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:docs|notes)/"
+                    else r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:docs|notes|handoffs)/"
                 )
                 is_agent_doc_or_note = bool(
                     not re.search(r"(&&|\|\||;|\||`|\$\()", norm_cmd)
@@ -224,7 +269,17 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                         False,
                         f"Agent '{raw_agent}' is orchestrator-only; delegate source edits to a specialist.",
                     )
+                if is_unknown_or_default and not is_agent_doc_or_note:
+                    return (
+                        False,
+                        f"Default/unknown agent '{raw_agent}' cannot write source; delegate to a named writable specialist.",
+                    )
                 if not is_agent_doc_or_note:
+                    if agent_write_paths == []:
+                        return (
+                            False,
+                            f"Agent '{agent_name}' is read-only on project files.",
+                        )
                     state = read_json(project_root / ".agent" / "state.json", {})
                     phase = state.get("phase", "Discover")
                     if phase != "Build":
@@ -300,19 +355,13 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             f"Agent '{raw_agent}' is orchestrator-only; delegate source edits to a specialist.",
         )
 
-    roster = load_roster()
-    write_paths: list[str] | None = None
-    if raw_agent in company and "write_paths" in company[raw_agent]:
-        write_paths = list(company[raw_agent].get("write_paths", []))
-    elif is_orchestrator_only:
-        write_paths = [
-            ".agent/docs/",
-            ".agent/notes/",
-            ".agent/handoffs/",
-            ".agent/meeting.md",
-        ]
-    elif agent_name in roster:
-        write_paths = list(roster[agent_name].get("write_paths", []))
+    if is_unknown_or_default and _is_source_write(target_paths):
+        return (
+            False,
+            f"Default/unknown agent '{raw_agent}' cannot write source; delegate to a named writable specialist.",
+        )
+
+    write_paths = agent_write_paths
 
     if write_paths is not None:
         if not write_paths:
@@ -338,13 +387,13 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
         "features", []
     )
     protected = {
-        str(Path(t)).replace("\\", "/")
+        posixpath.normpath(str(t).replace("\\", "/")).lstrip("./")
         for f in features
         for t in f.get("protected_tests", [])
     }
     for p in target_paths:
-        norm = p.replace("\\", "/")
-        if any(norm.endswith(pt) or norm == pt for pt in protected):
+        norm = _normalize_rel_path(p, project_root=project_root) or p.replace("\\", "/")
+        if norm in protected or any(norm.endswith(f"/{pt}") for pt in protected):
             return False, f"Blocked modification to protected test: {p}"
 
     # Single-writer check

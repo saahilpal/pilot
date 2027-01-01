@@ -782,3 +782,97 @@ def sync_repo_domain_skills_to_global(
             existing_names.add(candidate.name)
             published.append(entry)
     return published
+
+
+_PROTECTED_DYNAMIC_SKILLS = frozenset({"pilot", "pilot-company"})
+
+
+def _find_skill_source_dir(name: str, search_roots: list[Path]) -> Path | None:
+    """Locate a skill directory by directory name or frontmatter name across search_roots."""
+    for root in search_roots:
+        if not root.is_dir():
+            continue
+        for skill_md in sorted(root.rglob("SKILL.md")):
+            if skill_md.is_symlink():
+                continue
+            skill_dir = skill_md.parent
+            if skill_dir.name == name:
+                return skill_dir
+            meta = parse_skill_frontmatter(skill_md, skill_root=root)
+            if str(meta.get("name") or "").strip() == name:
+                return skill_dir
+    return None
+
+
+def sync_active_skills(
+    project_root: Path,
+    selected_skills: list[str],
+    *,
+    global_dir: Path | None = None,
+) -> dict[str, list[str]]:
+    """Load 1-3 active skills into .agents/skills and .claude/skills, unloading prior dynamic ones."""
+    loaded_path = project_root / ".agent" / ".loaded_skills.json"
+    prev_data = read_json(loaded_path, {"skills": []})
+    prev_skills = [
+        str(s).strip()
+        for s in (prev_data.get("skills", []) if isinstance(prev_data, dict) else [])
+        if str(s).strip()
+    ]
+    target_roots = (
+        project_root / ".agents" / "skills",
+        project_root / ".claude" / "skills",
+    )
+
+    desired: list[str] = []
+    for raw in selected_skills:
+        name = str(raw).strip()
+        if not name or name in _PROTECTED_DYNAMIC_SKILLS or name in desired:
+            continue
+        desired.append(name)
+        if len(desired) >= 3:
+            break
+
+    unloaded: list[str] = []
+    for old_name in prev_skills:
+        if (
+            old_name in _PROTECTED_DYNAMIC_SKILLS
+            or "/" in old_name
+            or "\\" in old_name
+            or old_name in (".", "..")
+        ):
+            continue
+        removed_any = False
+        for troot in target_roots:
+            dst = troot / old_name
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+                removed_any = True
+        if removed_any:
+            unloaded.append(old_name)
+
+    gdir = (Path.home() / ".agent") if global_dir is None else global_dir
+    search_roots = [gdir / "skills", _DATA_SKILLS_DIR]
+    loaded: list[str] = []
+    skipped: list[str] = []
+    for name in desired:
+        src_dir = _find_skill_source_dir(name, search_roots)
+        if src_dir is None:
+            skipped.append(name)
+            continue
+        try:
+            findings = scan_skill_content(src_dir)
+        except ValueError:
+            skipped.append(name)
+            continue
+        if findings:
+            skipped.append(name)
+            continue
+        for troot in target_roots:
+            dst = troot / name
+            if dst.exists() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            _copy_dir_no_symlinks(src_dir, dst)
+        loaded.append(name)
+
+    write_json_atomic(loaded_path, {"skills": loaded})
+    return {"loaded": loaded, "unloaded": unloaded, "skipped": skipped}
