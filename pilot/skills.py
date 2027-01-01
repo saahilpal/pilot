@@ -804,12 +804,29 @@ def _find_skill_source_dir(name: str, search_roots: list[Path]) -> Path | None:
     return None
 
 
+def find_missing_roster_skills(skill_dirs: list[Path]) -> dict[str, list[str]]:
+    """Return {specialist: [missing_skills...]} for allowlisted skills absent from skill_dirs."""
+    from pilot.agents import load_roster
+
+    available = {str(entry["name"]) for entry in build_skill_catalog(skill_dirs)}
+    missing: dict[str, list[str]] = {}
+    for specialist, spec in sorted(load_roster().items()):
+        absent = sorted(
+            s
+            for s in {str(x).strip() for x in spec.get("skills", []) if str(x).strip()}
+            if s not in available
+        )
+        if absent:
+            missing[specialist] = absent
+    return missing
+
+
 def sync_active_skills(
     project_root: Path,
     selected_skills: list[str],
     *,
     global_dir: Path | None = None,
-) -> dict[str, list[str]]:
+) -> dict[str, Any]:
     """Load 1-3 active skills into .agents/skills and .claude/skills, unloading prior dynamic ones."""
     loaded_path = project_root / ".agent" / ".loaded_skills.json"
     prev_data = read_json(loaded_path, {"skills": []})
@@ -856,6 +873,7 @@ def sync_active_skills(
     search_roots = [gdir / "skills", _DATA_SKILLS_DIR]
     loaded: list[str] = []
     skipped: list[str] = []
+    skipped_reasons: dict[str, str] = {}
     for name in desired:
         if all(
             (troot / name).is_dir() and not (troot / name).is_symlink()
@@ -866,14 +884,20 @@ def sync_active_skills(
         src_dir = _find_skill_source_dir(name, search_roots)
         if src_dir is None:
             skipped.append(name)
+            skipped_reasons[name] = (
+                "not installed in ~/.agent/skills/ or pilot/data/skills/ (use find-skills)"
+            )
             continue
         try:
             findings = scan_skill_content(src_dir)
-        except ValueError:
+        except ValueError as exc:
             skipped.append(name)
+            skipped_reasons[name] = f"quarantine scan error: {exc}"
             continue
         if findings:
             skipped.append(name)
+            detail = findings[0].get("detail") or findings[0].get("kind", "blocked")
+            skipped_reasons[name] = f"quarantine scan failed: {detail}"
             continue
         for troot in target_roots:
             dst = troot / name
@@ -883,4 +907,9 @@ def sync_active_skills(
         loaded.append(name)
 
     write_json_atomic(loaded_path, {"skills": loaded})
-    return {"loaded": loaded, "unloaded": unloaded, "skipped": skipped}
+    return {
+        "loaded": loaded,
+        "unloaded": unloaded,
+        "skipped": skipped,
+        "skipped_reasons": skipped_reasons,
+    }

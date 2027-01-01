@@ -212,8 +212,6 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
             {"decision": "allow"} if allowed else {"decision": "deny", "reason": reason}
         )
         sys.stdout.write(json.dumps(out) + "\n")
-        if not allowed:
-            sys.stderr.write(f"{reason}\n")
         return 0
 
     if not allowed:

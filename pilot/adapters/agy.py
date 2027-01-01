@@ -133,6 +133,7 @@ class AgyAdapter(AppAdapter):
             f"If phase is `Ship`, run `{runner} cycle new <version>` before starting new work.\n"
             "Before coding: research unknowns -> plan `.agent/docs/01..04` -> ask human for `'approve all 4 docs'`.\n"
             f"In `Build`: run `{runner} team brief`, `{runner} writer acquire <specialist>`, edit, then `{runner} verify`.\n"
+            "Roles: `backend(nina/theo)`, `frontend(leo/isha)`, `tester(quinn/eva)`, `researcher(ravi/dana)`, `security(mike)`, `architect(omar)`, `docs(ben)`, `devops(sara/victor)`.\n"
             "Never run `pilot approve` or edit `.agent/approvals.json`. No stubs, TODOs, or duplicate helpers.\n"
         )
         from pilot.agents import (

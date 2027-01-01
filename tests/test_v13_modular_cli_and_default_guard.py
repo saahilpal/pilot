@@ -55,13 +55,13 @@ class TestV13ModularCliAndDefaultGuard(unittest.TestCase):
                     ok_hook, f"Expected {hook_cfg} write blocked for default main"
                 )
 
-            ok_src_main, reason_src_main = evaluate_hook_policy(
+            ok_src_inherited, reason_src_inherited = evaluate_hook_policy(
                 root,
                 {"is_write": True, "target_paths": ["src/app.py"]},
             )
-            self.assertFalse(
-                ok_src_main,
-                f"Expected src/app.py blocked for default main: {reason_src_main}",
+            self.assertTrue(
+                ok_src_inherited,
+                f"Expected src/app.py allowed when main inherits single_writer_owner='backend': {reason_src_inherited}",
             )
 
             ok_src_backend, reason_src_backend = evaluate_hook_policy(
@@ -75,6 +75,19 @@ class TestV13ModularCliAndDefaultGuard(unittest.TestCase):
             self.assertTrue(
                 ok_src_backend,
                 f"Expected src/app.py allowed for backend in Build: {reason_src_backend}",
+            )
+
+            write_json_atomic(
+                root / ".agent" / "state.json",
+                {"phase": "Build", "single_writer_owner": None},
+            )
+            ok_src_unlocked, reason_src_unlocked = evaluate_hook_policy(
+                root,
+                {"is_write": True, "target_paths": ["src/app.py"]},
+            )
+            self.assertFalse(
+                ok_src_unlocked,
+                f"Expected src/app.py blocked for default main when unlocked: {reason_src_unlocked}",
             )
 
     def test_pilot_init_installs_and_runs_setup_auto(self) -> None:

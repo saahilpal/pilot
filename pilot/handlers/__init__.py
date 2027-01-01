@@ -140,6 +140,11 @@ def run_doctor(root: Path) -> dict[str, Any]:
         report["seal_errors"] = seal_errors
     if not chain_ok and chain_errors:
         report["event_chain_errors"] = chain_errors
+    from pilot.skills import find_missing_roster_skills
+
+    missing_skills = find_missing_roster_skills(default_skill_dirs(root))
+    if missing_skills:
+        report["optional_unhydrated_skills"] = missing_skills
     return report
 
 

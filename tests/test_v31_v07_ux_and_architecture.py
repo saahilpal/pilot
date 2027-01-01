@@ -119,7 +119,7 @@ class TestV31V07UxAndArchitecture(unittest.TestCase):
                 },
             )
             self.assertFalse(allowed_test)
-            self.assertIn("outside", test_reason)
+            self.assertIn("Quinn/Eva", test_reason)
 
             # Hotfix also works from Ship
             state = read_json(agent_dir / "state.json", {})

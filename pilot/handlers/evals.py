@@ -14,6 +14,7 @@ from pilot.evals import (
 )
 from pilot.handlers import default_skill_dirs, emit
 from pilot.handlers.hooks import _handle_hook
+from pilot.handlers.writer import acquire_writer_lock
 from pilot.slop import remove_ai_slop_in_file, scan_ai_slop
 from pilot.storage import read_json
 from pilot.verifier import _changed_files_for_slop
@@ -135,6 +136,13 @@ def dispatch_evals_command(
         return 0
     if cmd == "team":
         if args.team_command == "brief":
+            synced_skills: dict[str, Any] | None = None
+            if getattr(args, "acquire", False):
+                acq_data, err = acquire_writer_lock(agent_dir, str(args.agent or ""))
+                if err:
+                    emit("team", False, acq_data, err, as_json=as_json)
+                    return 1
+                synced_skills = acq_data.get("synced_skills")
             shared_files = [
                 *(getattr(args, "files", None) or []),
                 *(getattr(args, "file_list", None) or []),
@@ -147,6 +155,9 @@ def dispatch_evals_command(
                 project_root=root,
                 skill_dirs=default_skill_dirs(root),
             )
+            if synced_skills is not None:
+                brief["single_writer_owner"] = args.agent
+                brief["synced_skills"] = synced_skills
             emit("team", True, brief, as_json=as_json)
             return 0
         if args.team_command == "guard":

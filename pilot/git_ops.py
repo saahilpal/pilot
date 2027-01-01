@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.security import build_clean_env
+from pilot.storage import read_json
 
 
 def _git(repo_root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -219,7 +220,9 @@ def drop_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
     return {"dropped": safe_name, "branch": branch}
 
 
-def merge_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
+def merge_worktree_sandbox(
+    repo_root: Path, name: str, verify: bool = True
+) -> dict[str, Any]:
     """Fast-forward or merge verified worktree branch into current branch, then clean up."""
     if list_changed_source_files(repo_root):
         raise RuntimeError("Repository has dirty changes; commit or stash before merging.")
@@ -230,6 +233,16 @@ def merge_worktree_sandbox(repo_root: Path, name: str) -> dict[str, Any]:
     dirty = _git(wt_dir, "status", "--porcelain")
     if dirty.stdout.strip():
         raise RuntimeError("Worktree has uncommitted changes; commit or drop before merging.")
+    if verify:
+        wt_state_path = wt_dir / ".agent" / "state.json"
+        if wt_state_path.is_file() and read_json(wt_state_path, {}).get("verify_commands"):
+            from pilot.verifier import run_verifier
+
+            vres = run_verifier(wt_dir)
+            if not vres.get("ok"):
+                raise RuntimeError(
+                    f"Worktree verification failed before merge: status={vres.get('status')}"
+                )
     branch = f"pilot-wt/{safe_name}"
     merge = _git(repo_root, "merge", "--no-ff", branch, "-m", f"merge pilot worktree {safe_name}")
     if merge.returncode != 0:

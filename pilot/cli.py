@@ -331,6 +331,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_team_brief.add_argument("--output-format", default="Summary")
     p_team_brief.add_argument("--files", nargs="*", default=None)
     p_team_brief.add_argument("--file", action="append", dest="file_list", default=None)
+    p_team_brief.add_argument("--acquire", action="store_true")
     p_team_brief.add_argument("--json", action="store_true")
     p_team_guard = team_sub.add_parser("guard")
     p_team_guard.add_argument("--agent", required=True)

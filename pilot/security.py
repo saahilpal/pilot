@@ -16,6 +16,7 @@ from pilot.agents import (
     load_company_roster,
     load_roster,
     resolve_specialist_name,
+    validate_writer_agent,
 )
 from pilot.storage import read_json
 
@@ -219,13 +220,30 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
     is_write = bool(event.get("is_write", False))
     company = load_company_roster()
     roster = load_roster()
+    state = read_json(project_root / ".agent" / "state.json", {})
+    phase = state.get("phase", "Discover")
+    owner = state.get("single_writer_owner")
+    owner_str = str(owner).strip().lower() if owner else ""
+    inherited_owner = ""
+    if (
+        raw_agent == "main"
+        and phase == "Build"
+        and owner_str
+        and validate_writer_agent(owner_str) is None
+    ):
+        inherited_owner = owner_str
+        agent_name = resolve_specialist_name(inherited_owner)
+
     is_orchestrator_only = bool(company.get(raw_agent, {}).get("orchestrator_only", False))
-    is_unknown_or_default = raw_agent != "user" and (
-        raw_agent == "main" or (raw_agent not in company and agent_name not in roster)
+    is_unknown_or_default = (
+        raw_agent != "user"
+        and not inherited_owner
+        and (raw_agent == "main" or (raw_agent not in company and agent_name not in roster))
     )
     agent_write_paths: list[str] | None = None
-    if raw_agent in company and "write_paths" in company[raw_agent]:
-        agent_write_paths = list(company[raw_agent].get("write_paths", []))
+    lookup_raw = inherited_owner or raw_agent
+    if lookup_raw in company and "write_paths" in company[lookup_raw]:
+        agent_write_paths = list(company[lookup_raw].get("write_paths", []))
     elif is_orchestrator_only:
         agent_write_paths = [
             ".agent/docs/",
@@ -261,7 +279,13 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 if m_acq:
                     target_raw = m_acq.group(1).strip("\"'").lower()
                     target_resolved = resolve_specialist_name(target_raw)
-                    if target_raw != raw_agent and target_resolved != agent_name:
+                    if raw_agent == "main":
+                        if validate_writer_agent(target_raw) is not None:
+                            return (
+                                False,
+                                f"Agent '{raw_agent}' cannot acquire single-writer lock for '{m_acq.group(1)}'.",
+                            )
+                    elif target_raw != raw_agent and target_resolved != agent_name:
                         return (
                             False,
                             f"Agent '{raw_agent}' cannot acquire single-writer lock for '{m_acq.group(1)}'.",
@@ -309,6 +333,14 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                     return False, "Blocked shell modification of protected host config."
                 if agent_name != "tester" and _TESTS_PATH_RE.search(norm_cmd):
                     return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
+                if re.search(
+                    r"\b(?:npm|pnpm|yarn|pip3?|uv\s+pip|brew|cargo|apt(?:-get)?)\s+install\b",
+                    command,
+                ):
+                    return (
+                        False,
+                        "Blocked package install command; ask user before installing packages.",
+                    )
                 allowed_agent_pattern = (
                     r"(?:>|>>|\btee\b)\s*['\"]?(?:\./)?\.agent/(?:(?:docs|notes|handoffs)/|meeting\.md\b)"
                     if is_orchestrator_only
@@ -324,6 +356,11 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                         False,
                         f"Agent '{raw_agent}' is orchestrator-only; delegate source edits to a specialist.",
                     )
+                if raw_agent == "main" and phase == "Build" and not owner_str and not is_agent_doc_or_note:
+                    return (
+                        False,
+                        "Single-writer lock required in Build; run 'pilot writer acquire <agent>' first.",
+                    )
                 if is_unknown_or_default and not is_agent_doc_or_note:
                     return (
                         False,
@@ -335,8 +372,6 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                             False,
                             f"Agent '{agent_name}' is read-only on project files.",
                         )
-                    state = read_json(project_root / ".agent" / "state.json", {})
-                    phase = state.get("phase", "Discover")
                     if phase != "Build":
                         return (
                             False,
@@ -411,6 +446,12 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
         if _normalize_rel_path(p, project_root=project_root) is None:
             return False, f"Write target path escapes project_root: {p}"
 
+    if raw_agent == "main" and phase == "Build" and not owner_str and _is_source_write(target_paths):
+        return (
+            False,
+            "Single-writer lock required in Build; run 'pilot writer acquire <agent>' first.",
+        )
+
     if raw_agent != "user":
         for p in target_paths:
             norm = p.replace("\\", "/")
@@ -451,11 +492,18 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             _path_allowed(p, write_paths, project_root=project_root)
             for p in target_paths
         ):
+            for p in target_paths:
+                norm = _normalize_rel_path(p, project_root=project_root) or p.replace(
+                    "\\", "/"
+                )
+                if agent_name != "tester" and (
+                    norm == "tests" or norm.startswith("tests/") or "/tests/" in norm
+                ):
+                    return (
+                        False,
+                        f"Agent '{agent_name}' cannot write tests/ ({p}); delegate to 'tester' (Quinn/Eva).",
+                    )
             return False, f"Agent '{agent_name}' cannot write outside {write_paths}."
-
-    agent_dir = project_root / ".agent"
-    state = read_json(agent_dir / "state.json", {})
-    phase = state.get("phase", "Discover")
 
     if phase != "Build" and _is_source_write(target_paths):
         return (
@@ -463,6 +511,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             f"Design freeze: source writes are blocked in phase '{phase}' (must be Build).",
         )
 
+    agent_dir = project_root / ".agent"
     # Protected tests check
     features = read_json(agent_dir / "features.json", {"features": []}).get(
         "features", []
