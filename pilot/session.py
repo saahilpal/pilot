@@ -13,7 +13,12 @@ from typing import Any
 from pilot.installer import init_global_layout
 from pilot.memory import replay_relevant_episodes
 from pilot.security import build_clean_env
-from pilot.skills import CURATED_BEST_SKILLS, find_skills, hydrate_repo_skills
+from pilot.skills import (
+    CURATED_BEST_SKILLS,
+    find_skills,
+    hydrate_repo_skills,
+    sync_active_skills,
+)
 from pilot.state_machine import REQUIRED_DOCS, record_user_approval
 from pilot.storage import (
     append_event,
@@ -193,13 +198,18 @@ def auto_detect_repo_profile(repo_root: Path) -> dict[str, Any]:
     has_pyproject = (repo_root / "pyproject.toml").is_file() or (
         repo_root / "setup.py"
     ).is_file()
+    has_py_files = (
+        any(repo_root.glob("*.py"))
+        or ((repo_root / "src").is_dir() and any((repo_root / "src").rglob("*.py")))
+        or ((repo_root / "tests").is_dir() and any((repo_root / "tests").rglob("*.py")))
+    )
     has_pkg_json = (repo_root / "package.json").is_file()
     has_cargo = (repo_root / "Cargo.toml").is_file()
     has_gomod = (repo_root / "go.mod").is_file()
 
     stack = "unknown"
     suggested_verify = ""
-    if has_pyproject:
+    if has_pyproject or has_py_files:
         stack = "python"
         suggested_verify = (
             "python3 -m unittest discover -s tests -q"
@@ -241,6 +251,8 @@ def setup_auto(
     agent_dir = repo_root / ".agent"
     with project_lock(agent_dir):
         state = read_json(agent_dir / "state.json", {})
+        if not state.get("phase"):
+            state["phase"] = "Discover"
         state["setup_done"] = True
         state["setup_declined"] = False
         state["repo_type"] = detected_profile["repo_type"]
@@ -299,12 +311,12 @@ def _recommend_agent_for_prompt(agent_dir: Path, prompt_text: str) -> str:
 
 
 _PHASE_PROCEDURES: dict[str, str] = {
-    "Discover": "research unknowns and draft 4 docs in .agent/docs/01..04",
+    "Discover": "research unknowns and draft 4 docs in .agent/docs/01..04 (or `pilot cycle hotfix` for quick bugfixes)",
     "Document": "complete .agent/docs/01..04 and run blind vote before Approve",
     "Approve": "ask human for 'approve all 4 docs' (never run pilot approve)",
     "Build": "run `pilot team brief`, `pilot writer acquire <role>`, edit, then `pilot verify`",
     "Verify": "run Quinn tests + Mike red-team (.agent/vault/) before Ship",
-    "Ship": "cycle shipped; run `pilot cycle new <ver>` before coding",
+    "Ship": "cycle shipped; run `pilot cycle new <ver>` (or `pilot cycle hotfix` for quick bugfixes) before coding",
 }
 
 
@@ -353,6 +365,22 @@ def record_prompt_cache(
     return fp
 
 
+def _sync_if_changed(
+    project_root: Path, agent_dir: Path, matched_skills: list[dict[str, Any]]
+) -> None:
+    selected = [str(m.get("name", "")).strip() for m in matched_skills if m.get("name")]
+    if not selected:
+        return
+    loaded_data = read_json(agent_dir / ".loaded_skills.json", {})
+    prev = [
+        str(s).strip()
+        for s in (loaded_data.get("skills", []) if isinstance(loaded_data, dict) else [])
+        if str(s).strip()
+    ]
+    if selected[:3] != prev[:3]:
+        sync_active_skills(project_root, selected)
+
+
 def build_prompt_context(
     project_root: Path,
     prompt_text: str,
@@ -362,6 +390,7 @@ def build_prompt_context(
     include_welcome: bool = True,
     compact_delta: bool = False,
     include_skills_and_episodes: bool = False,
+    sync_skills: bool = False,
 ) -> str:
     """Build a compact (<2 KB) prompt context or tiny (<250 B) delta when cached."""
     agent_dir = project_root / ".agent"
@@ -381,6 +410,8 @@ def build_prompt_context(
         if include_skills_and_episodes:
             matched_skills = find_skills(skill_query, skill_dirs, limit=3)
             if matched_skills:
+                if sync_skills and (agent_dir / "state.json").is_file():
+                    _sync_if_changed(project_root, agent_dir, matched_skills)
                 skill_items = ", ".join(
                     f"{m['name']} ({m['path']})" for m in matched_skills
                 )
@@ -418,6 +449,8 @@ def build_prompt_context(
 
     matched_skills = find_skills(skill_query, skill_dirs, limit=3)
     if matched_skills:
+        if sync_skills and (agent_dir / "state.json").is_file():
+            _sync_if_changed(project_root, agent_dir, matched_skills)
         skill_items = ", ".join(f"{m['name']} ({m['path']})" for m in matched_skills)
         parts.append(f"Skills: {skill_items}")
 
@@ -534,9 +567,9 @@ def process_user_prompt_hook(
                 agent_dir, run_id, "user_prompt:approve", {"docs": approved}
             )
 
-    from pilot.commands import dispatch_slash_command, parse_chat_command
+    from pilot.commands import dispatch_slash_command, parse_chat_command_with_args
 
-    chat_cmd = parse_chat_command(prompt_text)
+    chat_cmd, chat_args = parse_chat_command_with_args(prompt_text)
     has_approve = "approve" in low
     cache_path = agent_dir / _PROMPT_CACHE_FILE
     cached: dict[str, Any] | None = None
@@ -580,6 +613,7 @@ def process_user_prompt_hook(
             include_welcome=False,
             compact_delta=True,
             include_skills_and_episodes=prompt_changed,
+            sync_skills=True,
         )
         if repo_changed or prompt_changed:
             record_prompt_cache(
@@ -589,15 +623,17 @@ def process_user_prompt_hook(
                 or (cached.get("last_prompt_sha") if cached else ""),
             )
     else:
-        ctx = build_prompt_context(root, prompt_text, include_repo_map=True)
+        ctx = build_prompt_context(
+            root, prompt_text, include_repo_map=True, sync_skills=True
+        )
         record_prompt_cache(
             root, session_id=session_id, last_prompt_sha=prompt_sha
         )
 
     if chat_cmd:
         try:
-            cmd_result = dispatch_slash_command(root, chat_cmd)
-            cmd_summary = json.dumps(cmd_result.get("data", {}))[:400]
+            cmd_result = dispatch_slash_command(root, chat_cmd, chat_args)
+            cmd_summary = json.dumps(cmd_result.get("data", {}))[:1200]
             ctx = f"Command /pilot {chat_cmd}: {cmd_summary}\n{ctx}".strip()
         except Exception as exc:
             ctx = f"Command /pilot {chat_cmd} error: {exc}\n{ctx}".strip()

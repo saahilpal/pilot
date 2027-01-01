@@ -832,10 +832,12 @@ def sync_active_skills(
         if len(desired) >= 3:
             break
 
+    desired_set = set(desired)
     unloaded: list[str] = []
     for old_name in prev_skills:
         if (
-            old_name in _PROTECTED_DYNAMIC_SKILLS
+            old_name in desired_set
+            or old_name in _PROTECTED_DYNAMIC_SKILLS
             or "/" in old_name
             or "\\" in old_name
             or old_name in (".", "..")
@@ -855,6 +857,12 @@ def sync_active_skills(
     loaded: list[str] = []
     skipped: list[str] = []
     for name in desired:
+        if all(
+            (troot / name).is_dir() and not (troot / name).is_symlink()
+            for troot in target_roots
+        ):
+            loaded.append(name)
+            continue
         src_dir = _find_skill_source_dir(name, search_roots)
         if src_dir is None:
             skipped.append(name)

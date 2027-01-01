@@ -65,12 +65,89 @@ def _strip_verbose_ok_lines(text: str, threshold: int = 1200) -> str:
     return "".join(kept)
 
 
+def _changed_files_for_slop(repo_root: Path) -> list[Path] | None:
+    """Return changed/untracked source Paths in git repos, or None outside git."""
+    if not (repo_root / ".git").exists():
+        return None
+    probe = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "true":
+        return None
+    exts = {".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs"}
+    rel_paths: set[str] = set()
+    status_proc = subprocess.run(
+        ["git", "status", "--porcelain", "-uall"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if status_proc.returncode == 0:
+        for line in status_proc.stdout.splitlines():
+            if len(line) < 4:
+                continue
+            raw = line[3:].strip().strip('"')
+            if " -> " in raw:
+                raw = raw.split(" -> ", 1)[1].strip().strip('"')
+            rel_paths.add(raw.replace("\\", "/"))
+    diff_proc = subprocess.run(
+        ["git", "diff", "--name-only", "HEAD"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if diff_proc.returncode == 0:
+        for line in diff_proc.stdout.splitlines():
+            if line.strip():
+                rel_paths.add(line.strip().replace("\\", "/"))
+    targets: list[Path] = []
+    for rel in sorted(rel_paths):
+        if rel.startswith((".agent/", ".synap/")):
+            continue
+        p = repo_root / rel
+        if p.is_file() and p.suffix.lower() in exts:
+            targets.append(p)
+    return targets
+
+
+def _should_update_feature(
+    feat: dict[str, Any],
+    repo_root: Path,
+    cmds: list[str],
+    protected_violations: list[str],
+) -> bool:
+    """Return True if feat's protected_tests were run/present (or violated)."""
+    pts = [
+        str(t).replace("\\", "/").lstrip("./") for t in feat.get("protected_tests", [])
+    ]
+    if not pts:
+        return not protected_violations
+    if not all((repo_root / pt).is_file() for pt in pts):
+        return any(pt in v for pt in pts for v in protected_violations)
+    explicit = {
+        tok.strip("\"'").replace("\\", "/").lstrip("./")
+        for cmd in cmds
+        for tok in cmd.split()
+        if tok.strip("\"'").endswith(".py") or "tests/" in tok
+    }
+    if explicit:
+        return any(pt in explicit or Path(pt).name in explicit for pt in pts)
+    return True
+
+
 def run_verifier(
     repo_root: Path,
     commands: list[str] | None = None,
     feature_ids: list[str] | None = None,
     protected_tests_baseline: dict[str, str] | None = None,
     use_sandbox: bool = True,
+    paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Run verification commands and mark matching features pass/fail in features.json."""
     agent_dir = repo_root / ".agent"
@@ -80,7 +157,17 @@ def run_verifier(
     state = read_json(agent_dir / "state.json", {})
     cmds = commands if commands is not None else state.get("verify_commands", [])
     if not cmds:
-        raise ValueError("No verify_commands configured.")
+        from pilot.session import auto_detect_repo_profile
+
+        suggested = str(
+            auto_detect_repo_profile(repo_root).get("suggested_verify") or ""
+        )
+        if suggested:
+            cmds = [suggested]
+        else:
+            raise ValueError(
+                "No verify_commands configured. Add verify_commands to .agent/state.json or run 'pilot setup --auto'."
+            )
 
     results: list[dict[str, Any]] = []
     all_ok = True
@@ -124,7 +211,8 @@ def run_verifier(
             }
         )
 
-    slop_findings = scan_ai_slop(repo_root)
+    slop_paths = paths if paths is not None else _changed_files_for_slop(repo_root)
+    slop_findings = scan_ai_slop(repo_root, paths=slop_paths)
     gaming_findings = scan_test_gaming(repo_root)
     combined_slop = slop_findings + gaming_findings
     slop_ok = len(combined_slop) == 0
@@ -159,7 +247,10 @@ def run_verifier(
         fdata = read_json(agent_dir / "features.json", {"features": []})
         target_set = set(feature_ids) if feature_ids else None
         for feat in fdata.get("features", []):
-            if target_set is None or feat.get("id") in target_set:
+            if target_set is not None:
+                if feat.get("id") in target_set:
+                    feat["status"] = new_status
+            elif _should_update_feature(feat, repo_root, cmds, protected_violations):
                 feat["status"] = new_status
         write_json_atomic(agent_dir / "features.json", fdata)
         regenerate_views(agent_dir)

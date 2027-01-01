@@ -16,6 +16,7 @@ from pilot.handlers import default_skill_dirs, emit
 from pilot.handlers.hooks import _handle_hook
 from pilot.slop import remove_ai_slop_in_file, scan_ai_slop
 from pilot.storage import read_json
+from pilot.verifier import _changed_files_for_slop
 
 
 def _handle_eval(args: Any, root: Path, agent_dir: Path, *, as_json: bool) -> int:
@@ -74,6 +75,10 @@ def _handle_slop(args: Any, root: Path, *, as_json: bool) -> int:
     targets = [
         Path(p) if Path(p).is_absolute() else (root / p) for p in (args.paths or [])
     ] or None
+    if targets is None and not getattr(args, "all", False):
+        changed = _changed_files_for_slop(root)
+        if changed is not None:
+            targets = changed
     if args.slop_command == "scan":
         findings = scan_ai_slop(root, paths=targets)
         emit(
@@ -88,7 +93,11 @@ def _handle_slop(args: Any, root: Path, *, as_json: bool) -> int:
         )
         return 0 if not findings else 1
     if args.slop_command == "clean":
-        scan_targets = targets or sorted({root / f["file"] for f in scan_ai_slop(root)})
+        scan_targets = (
+            targets
+            if targets is not None
+            else sorted({root / f["file"] for f in scan_ai_slop(root)})
+        )
         cleaned = [remove_ai_slop_in_file(p) for p in scan_targets if p.is_file()]
         remaining = scan_ai_slop(root, paths=targets)
         emit(

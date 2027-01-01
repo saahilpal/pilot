@@ -29,6 +29,7 @@ EXPECTED_COMMANDS = (
     "decisions",
     "refresh-expert",
     "docs",
+    "slop",
 )
 
 
@@ -49,7 +50,7 @@ class TestP2InstallerAndCommands(unittest.TestCase):
         )
 
         self.assertEqual(tuple(SLASH_COMMANDS), EXPECTED_COMMANDS)
-        self.assertEqual(len(SLASH_COMMANDS), 12)
+        self.assertEqual(len(SLASH_COMMANDS), 13)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

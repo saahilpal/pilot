@@ -226,6 +226,23 @@ def start_new_cycle(
     return state
 
 
+def start_hotfix(agent_dir: Path, note: str = "hotfix") -> dict[str, Any]:
+    """Fast-track directly to Build from any phase while keeping all Build guards active."""
+    ok, errors = verify_state_integrity(agent_dir)
+    if not ok:
+        raise ValueError("; ".join(errors))
+    with project_lock(agent_dir):
+        state = read_json(agent_dir / "state.json", {})
+        state["phase"] = "Build"
+        state["hotfix"] = True
+        state["hotfix_note"] = note
+        state["seal_required"] = True
+        state.setdefault("single_writer_owner", None)
+        write_json_atomic(agent_dir / "state.json", state)
+        seal_state_files(agent_dir)
+    return state
+
+
 def generate_rules_report(agent_dir: Path) -> dict[str, Any]:
     """Generate a free deterministic rules compliance report from state and logs."""
     state = read_json(agent_dir / "state.json", {})

@@ -71,7 +71,7 @@ class TestP4CompanyAndAdapters(unittest.TestCase):
             self.assertEqual(scan_skill_content(doc_only), [])
 
     def test_chat_commands_and_sara_setup_flow(self) -> None:
-        self.assertEqual(len(PILOT_CHAT_COMMANDS), 17)
+        self.assertEqual(len(PILOT_CHAT_COMMANDS), 18)
         self.assertEqual(parse_chat_command("/pilot qa"), "qa")
         self.assertEqual(parse_chat_command("pilot status"), "status")
         with tempfile.TemporaryDirectory() as tmp:

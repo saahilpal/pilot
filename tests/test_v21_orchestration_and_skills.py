@@ -236,7 +236,7 @@ class TestV21OrchestrationAndSkills(unittest.TestCase):
                 repo,
                 {
                     "agent_name": "leo",
-                    "command": "echo x > src/app.py",
+                    "command": "echo x > src/ui/app.py",
                     "is_write": False,
                 },
             )

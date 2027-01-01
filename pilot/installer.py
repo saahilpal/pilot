@@ -17,6 +17,7 @@ from typing import Any
 from pilot.adapters import get_adapter
 from pilot.agents import load_roster, render_agent_md
 from pilot.storage import read_json, write_json_atomic
+from pilot.synapse import detect_synapse, register_synapse_mcp_for_apps
 
 SUPPORTED_APPS = ("claude", "codex", "agy")
 _INDEX_SRC = Path(__file__).resolve().parent / "data" / "index.toml"
@@ -132,10 +133,6 @@ def resolve_hook_runner(python_cmd: str | None = None) -> str:
 _PILOT_BLOCK_RE = re.compile(
     r"<!-- PILOT:START -->.*?<!-- PILOT:END -->\n?", re.DOTALL
 )
-_ORPHAN_PILOT_START_RE = re.compile(
-    r"<!-- PILOT:START -->[ \t\r\n]*(?=(?:(?!<!-- PILOT:END -->).)*(?:<!-- PILOT:START -->|\Z))",
-    re.DOTALL,
-)
 _LEGACY_PILOT_BLOCK_RE = re.compile(
     r"(?:^|(?<=\n))# Pilot \([^)\n]+\)\n+(?:(?!<!-- PILOT:START -->)[^\n]+(?:\n|$))*\n*"
 )
@@ -186,19 +183,24 @@ def _merge_hook_json(target_path: Path, new_content: str) -> str:
     return json.dumps(existing, indent=2) + "\n"
 
 
+_PILOT_MARKER_LINE_RE = re.compile(
+    r"(?m)^[ \t]*<!-- PILOT:(?:START|END) -->[ \t]*\r?\n?"
+)
+
+
 def _merge_pilot_markdown(target_path: Path, new_content: str) -> str:
     """Wrap Pilot block in markers and preserve any user-written lines outside it."""
-    block = f"<!-- PILOT:START -->\n{new_content.strip()}\n<!-- PILOT:END -->\n"
+    clean_new = _PILOT_MARKER_LINE_RE.sub("", new_content).strip()
+    block = f"<!-- PILOT:START -->\n{clean_new}\n<!-- PILOT:END -->\n"
     if not target_path.exists():
         return block
     existing = target_path.read_text(encoding="utf-8")
-    existing = _ORPHAN_PILOT_START_RE.sub("", existing)
+    existing = _PILOT_BLOCK_RE.sub("", existing)
+    existing = _PILOT_MARKER_LINE_RE.sub("", existing)
     existing = _LEGACY_PILOT_BLOCK_RE.sub(
         lambda m: "" if ("Maya" in m.group(0) or ".agent/" in m.group(0)) else m.group(0),
         existing,
     )
-    if _PILOT_BLOCK_RE.search(existing):
-        return _PILOT_BLOCK_RE.sub(lambda _: block, existing, count=1)
     if existing.strip():
         return f"{existing.rstrip()}\n\n{block}"
     return block
@@ -288,6 +290,14 @@ def install_apps(
     manifest["files"] = list(recorded.values())
     write_json_atomic(manifest_path, manifest)
 
+    state = read_json(project_root / ".agent" / "state.json", {})
+    synapse_apps = [a for a in apps if a in ("claude", "codex", "agy")]
+    synapse_paths: list[str] = []
+    if synapse_apps and (detect_synapse() or state.get("synapse_enabled")):
+        synapse_paths = [
+            str(p) for p in register_synapse_mcp_for_apps(project_root, synapse_apps)
+        ]
+
     result: dict[str, Any] = {
         "apps": apps,
         "python_cmd": py_cmd,
@@ -296,6 +306,8 @@ def install_apps(
         "total_installed_bytes": total_report,
         "manifest": str(manifest_path),
     }
+    if synapse_paths:
+        result["synapse_mcp_paths"] = synapse_paths
     if global_dir is not None:
         result["global_dir"] = str(global_dir)
     return result
@@ -390,7 +402,7 @@ def uninstall_apps(project_root: Path, manifest_dir: Path | None = None) -> dict
 
         if rel_posix in _MERGE_PILOT_MD_PATHS and target.exists():
             stripped = _PILOT_BLOCK_RE.sub("", target.read_text(encoding="utf-8"))
-            stripped = _ORPHAN_PILOT_START_RE.sub("", stripped).strip()
+            stripped = _PILOT_MARKER_LINE_RE.sub("", stripped).strip()
             if bak is not None:
                 bak.unlink(missing_ok=True)
             if not existed and not stripped:

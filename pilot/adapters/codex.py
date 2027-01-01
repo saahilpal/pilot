@@ -100,6 +100,26 @@ class CodexAdapter(AppAdapter):
             "[agents]\n"
             "max_concurrent_threads_per_session = 4\n"
         )
+        existing_toml_path = project_root / ".codex" / "config.toml"
+        if existing_toml_path.is_file():
+            existing_toml = existing_toml_path.read_text(
+                encoding="utf-8", errors="replace"
+            )
+            mcp_lines: list[str] = []
+            in_mcp = False
+            for line in existing_toml.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("["):
+                    in_mcp = (
+                        stripped.startswith("[mcp_servers.")
+                        or stripped == "[mcp_servers]"
+                    )
+                if in_mcp:
+                    mcp_lines.append(line)
+            if mcp_lines:
+                config_toml = (
+                    config_toml.rstrip() + "\n\n" + "\n".join(mcp_lines).strip() + "\n"
+                )
         agents_md = (
             "# Pilot (Codex CLI)\n\n"
             "Every user message routes to Maya (orchestrator-only); delegate to pre-built `.codex/agents/<specialist>.toml` specialists.\n"

@@ -42,6 +42,16 @@ def handle_writer(
         state = read_json(agent_dir / "state.json", {})
         owner = state.get("single_writer_owner")
         if writer_cmd == "acquire":
+            phase = state.get("phase")
+            if phase != "Build":
+                emit(
+                    "writer",
+                    False,
+                    {"agent": agent, "phase": phase},
+                    f"Cannot acquire writer in phase '{phase}'; complete approvals or run 'pilot cycle hotfix' to enter Build.",
+                    as_json=as_json,
+                )
+                return 1
             if owner is not None and owner != agent:
                 emit(
                     "writer",

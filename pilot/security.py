@@ -6,6 +6,7 @@ import os
 import posixpath
 import py_compile
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -54,11 +55,17 @@ _SHELL_SECRET_RE = re.compile(
     r"(?:^|[\s/\"'])\.env(?:\.(?!example\b)[a-zA-Z0-9_.-]+)?(?=$|[\s\"'])"
 )
 _SHELL_WRITE_RE = re.compile(
-    r"(?:>|>>|<<|\btee\b|\bsed\b|\brm\b|\bmv\b|\bcp\b|\btouch\b|\bln\b|\bchmod\b|\bdd\b|\btruncate\b|\bpatch\b|\bgit\s+(?:apply|checkout|reset)\b|\bcurl\b[^\n;&|]*\s-o\b|\bwget\b[^\n;&|]*\s-O\b|\bpython\d*(?:\.\d+)?\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
+    r"(?:>|>>|<<|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\btouch\b|\bln\b|\bchmod\b|\bdd\b|\btruncate\b|\bpatch\b|\bgit\s+(?:apply|checkout|reset)\b|\bcurl\b[^\n;&|]*\s-o\b|\bwget\b[^\n;&|]*\s-O\b|\bpython\d*(?:\.\d+)?\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
 )
 _SHELL_MUTATE_CMD_RE = re.compile(
-    r"\b(?:mv|cp|rm|ln|rsync|tar|dd|truncate|install|sed|perl|ruby|awk)\b"
+    r"\b(?:mv|cp|rm|ln|rsync|tar|dd|truncate|chmod|chown"
+    r"|sed\s+-i|perl\s+-[pi]|ruby\s+-[pi]|awk\s+-i"
+    r"|(?:npm|pnpm|yarn|pip3?|uv\s+pip|brew|cargo|apt(?:-get)?)\s+install)\b"
 )
+_READONLY_CMD_RE = re.compile(
+    r"^\s*(?:synap|rg|grep|git\s+(?:status|diff|log|show))\b"
+)
+_SHELL_CHAIN_OR_REDIR_RE = re.compile(r"(?:>|>>|<<|;|&&|\|\||`|\$\(|\btee\b)")
 _PIPE_TO_INTERPRETER_RE = re.compile(
     r"\|\s*(?:python\d*(?:\.\d+)?|node|perl|ruby|sh|bash|zsh)\b"
 )
@@ -154,6 +161,46 @@ def _has_project_symlink_escape(path_str: str, project_root: Path) -> bool:
     return resolved != root_resolved and root_resolved not in resolved.parents
 
 
+def _extract_shell_target_paths(command: str, project_root: Path) -> list[str]:
+    """Extract likely file/dir target paths from a mutating shell command."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    targets: list[str] = []
+    seps = {"|", "&&", "||", ";"}
+    redirs = {">", ">>"}
+    at_cmd_pos = True
+    expect_redir = False
+    for tok in tokens:
+        if tok in seps:
+            at_cmd_pos = True
+            expect_redir = False
+            continue
+        if tok in redirs:
+            expect_redir = True
+            continue
+        if tok in {"<", "<<"}:
+            expect_redir = False
+            continue
+        if expect_redir:
+            targets.append(tok)
+            expect_redir = False
+            continue
+        if at_cmd_pos:
+            at_cmd_pos = False
+            if tok == "tee":
+                expect_redir = True
+            continue
+        if tok.startswith("-") or tok.startswith(("http://", "https://")):
+            continue
+        if re.match(r"^[sy]/", tok) or (tok.startswith("/") and tok.endswith("/")):
+            continue
+        if tok.startswith(("./", "../", "/")) or "/" in tok or (project_root / tok).exists():
+            targets.append(tok)
+    return targets
+
+
 def _is_source_write(target_paths: list[str]) -> bool:
     for p in target_paths:
         norm = p.replace("\\", "/")
@@ -233,9 +280,17 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 return False, "Blocked python stdin execution."
 
             norm_cmd = command.replace("\\", "/")
-            is_shell_mutating = bool(
-                _SHELL_WRITE_RE.search(command)
-                or _SHELL_MUTATE_CMD_RE.search(command)
+            is_readonly_cmd = bool(
+                _READONLY_CMD_RE.match(command)
+                and not _SHELL_CHAIN_OR_REDIR_RE.search(command)
+            )
+            is_shell_mutating = (
+                False
+                if is_readonly_cmd
+                else bool(
+                    _SHELL_WRITE_RE.search(command)
+                    or _SHELL_MUTATE_CMD_RE.search(command)
+                )
             )
             if is_shell_mutating:
                 if any(name in norm_cmd for name in _PROTECTED_STATE_NAMES):
@@ -300,6 +355,32 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                                 False,
                                 f"Single-writer lock held by '{owner}'; '{raw_agent}' cannot write via shell.",
                             )
+                    shell_targets = _extract_shell_target_paths(command, project_root)
+                    if shell_targets and agent_write_paths is not None:
+                        if not all(
+                            _path_allowed(p, agent_write_paths, project_root=project_root)
+                            for p in shell_targets
+                        ):
+                            return (
+                                False,
+                                f"Agent '{agent_name}' cannot write outside {agent_write_paths} via shell.",
+                            )
+                    blast_files = state.get("blast_radius_files")
+                    if (
+                        isinstance(blast_files, list)
+                        and blast_files
+                        and shell_targets
+                        and not all(
+                            _path_allowed(
+                                p, [str(x) for x in blast_files], project_root=project_root
+                            )
+                            for p in shell_targets
+                        )
+                    ):
+                        return (
+                            False,
+                            f"Blast-radius guard: shell write outside scoped handoff files {blast_files}.",
+                        )
 
     for p in target_paths:
         if is_secret_path(p):
@@ -346,7 +427,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
             ):
                 return (
                     False,
-                    "Default agent 'main' cannot modify tests/; use 'tester' (Sara/Sam).",
+                    "Default agent 'main' cannot modify tests/; use 'tester' (Quinn/Eva).",
                 )
 
     if is_orchestrator_only and _is_source_write(target_paths):

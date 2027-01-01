@@ -11,7 +11,7 @@ from pilot.handlers import auto_checkpoint, emit
 from pilot.handlers.writer import handle_writer
 from pilot.installer import detect_apps, install_apps, update_apps
 from pilot.sandbox import handle_sandbox_command
-from pilot.state_machine import start_new_cycle
+from pilot.state_machine import start_hotfix, start_new_cycle
 from pilot.storage import compact_jsonl, read_json
 
 
@@ -136,6 +136,22 @@ def dispatch_ops_command(
         )
         auto_checkpoint(agent_dir, f"cycle:new:{args.version}", next_step)
         emit("cycle", True, state, as_json=as_json)
+        return 0
+    if cmd == "cycle" and args.cycle_command == "hotfix":
+        note = getattr(args, "note", "hotfix") or "hotfix"
+        state = start_hotfix(agent_dir, note=note)
+        auto_checkpoint(
+            agent_dir,
+            f"cycle:hotfix:{note}",
+            "Acquire writer and edit, then run `pilot verify`",
+        )
+        emit(
+            "cycle",
+            True,
+            state,
+            as_json=as_json,
+            next_action="Run `pilot writer acquire <agent>`, edit, then `pilot verify`",
+        )
         return 0
     if cmd == "writer":
         return handle_writer(

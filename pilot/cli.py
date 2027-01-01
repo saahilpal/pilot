@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as pkg_version
 from pathlib import Path
 
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
@@ -29,8 +31,17 @@ from pilot.storage import read_json
 from pilot.verifier import run_verifier
 
 
+def _pilot_version() -> str:
+    """Return installed pilot-harness version string."""
+    try:
+        return f"pilot-harness {pkg_version('pilot-harness')}"
+    except PackageNotFoundError:
+        return "pilot-harness 0.1.0"
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pilot")
+    parser.add_argument("--version", action="version", version=_pilot_version())
     parser.add_argument("--root", default=".", help="Project root directory")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -111,6 +122,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_cmd = sub.add_parser("cmd")
     p_cmd.add_argument("name")
+    p_cmd.add_argument("args", nargs="*")
     p_cmd.add_argument("--json", action="store_true")
 
     p_uninst = sub.add_parser("uninstall")
@@ -145,6 +157,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_cycle_new.add_argument("version")
     p_cycle_new.add_argument("--patch", action="store_true")
     p_cycle_new.add_argument("--json", action="store_true")
+    p_cycle_hotfix = cycle_sub.add_parser("hotfix")
+    p_cycle_hotfix.add_argument("--note", default="hotfix")
+    p_cycle_hotfix.add_argument("--json", action="store_true")
 
     p_writer = sub.add_parser("writer")
     writer_sub = p_writer.add_subparsers(dest="writer_command", required=True)
@@ -289,6 +304,7 @@ def _build_parser() -> argparse.ArgumentParser:
     for act in ("scan", "clean"):
         p_s = slop_sub.add_parser(act)
         p_s.add_argument("--path", action="append", dest="paths")
+        p_s.add_argument("--all", action="store_true")
         p_s.add_argument("--json", action="store_true")
 
     p_expert = sub.add_parser("expert", help="Write or refresh domain expert")
@@ -349,17 +365,20 @@ def main(argv: list[str] | None = None) -> int:
                 else "Run `pilot doctor` or `pilot setup --auto`"
             )
             phase_hint = ckpt.get("next_action") if isinstance(ckpt, dict) else default_hint
+            status_data: dict[str, Any] = {
+                "initialized": initialized,
+                "summary": f"phase={state.get('phase', 'uninitialized')} writer={state.get('single_writer_owner') or 'none'}",
+                "state": state,
+                "detected_apps": detect_apps(project_root=root),
+                "python_cmd": detect_python_command(),
+                "node": detect_node(),
+            }
+            if ckpt is not None:
+                status_data["checkpoint"] = ckpt
             emit(
                 "status",
                 True,
-                {
-                    "initialized": initialized,
-                    "state": state,
-                    "checkpoint": ckpt,
-                    "detected_apps": detect_apps(project_root=root),
-                    "python_cmd": detect_python_command(),
-                    "node": detect_node(),
-                },
+                status_data,
                 as_json=as_json,
                 next_action=str(phase_hint or default_hint),
             )
@@ -395,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
             emit("rules-report", True, generate_rules_report(agent_dir), as_json=as_json)
             return 0
         if args.command == "cmd":
-            res = dispatch_slash_command(root, args.name)
+            res = dispatch_slash_command(root, args.name, " ".join(getattr(args, "args", []) or []))
             emit("cmd", bool(res.get("ok")), res.get("data"), res.get("error"), as_json=as_json)
             return 0 if res.get("ok") else 1
         if args.command == "uninstall":

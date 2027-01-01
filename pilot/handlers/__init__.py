@@ -106,7 +106,7 @@ def run_doctor(root: Path) -> dict[str, Any]:
         d = root / rel_dir
         return d.is_dir() and any(d.glob(pattern))
 
-    return {
+    report: dict[str, Any] = {
         "initialized": (agent_dir / "state.json").is_file(),
         "python_ok": py_cmd is not None,
         "python_cmd": py_cmd,
@@ -116,9 +116,7 @@ def run_doctor(root: Path) -> dict[str, Any]:
         "synap_ok": detect_synapse(),
         "sandbox_backend": detect_sandbox_backend(),
         "seal_ok": seal_ok,
-        "seal_errors": seal_errors,
         "event_chain_ok": chain_ok,
-        "event_chain_errors": chain_errors,
         "detected_apps": apps,
         "installed_hooks": {
             "claude": _has_pilot_hook(root / ".claude" / "settings.json"),
@@ -138,6 +136,11 @@ def run_doctor(root: Path) -> dict[str, Any]:
             "generic": "prompt-only via AGENTS.md + SKILL.md (no hard tool-block hooks)",
         },
     }
+    if not seal_ok and seal_errors:
+        report["seal_errors"] = seal_errors
+    if not chain_ok and chain_errors:
+        report["event_chain_errors"] = chain_errors
+    return report
 
 
 from pilot.handlers.evals import (

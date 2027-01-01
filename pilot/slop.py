@@ -213,32 +213,37 @@ def _scan_python(path: Path, rel: str, src: str) -> list[dict[str, Any]]:
     return findings
 
 
-def _has_unjustified_skip(decorators: list[ast.expr]) -> bool:
+def _has_unjustified_skip(decorators: list[ast.expr]) -> str | None:
     for dec in decorators:
-        if isinstance(dec, ast.Attribute) and dec.attr == "skip":
-            return True
-        if isinstance(dec, ast.Name) and dec.id == "skip":
-            return True
+        if isinstance(dec, ast.Attribute) and dec.attr in ("skip", "xfail"):
+            return dec.attr
+        if isinstance(dec, ast.Name) and dec.id in ("skip", "xfail"):
+            return dec.id
         if isinstance(dec, ast.Call):
-            is_skip = (
-                isinstance(dec.func, ast.Attribute) and dec.func.attr == "skip"
-            ) or (isinstance(dec.func, ast.Name) and dec.func.id == "skip")
-            if is_skip:
+            kind = (
+                dec.func.attr
+                if isinstance(dec.func, ast.Attribute) and dec.func.attr in ("skip", "xfail")
+                else (dec.func.id if isinstance(dec.func, ast.Name) and dec.func.id in ("skip", "xfail") else None)
+            )
+            if kind:
                 has_reason = any(
-                    isinstance(arg, ast.Constant)
-                    and isinstance(arg.value, str)
-                    and bool(arg.value.strip())
-                    for arg in dec.args
-                ) or any(
                     kw.arg == "reason"
                     and isinstance(kw.value, ast.Constant)
                     and isinstance(kw.value.value, str)
                     and bool(kw.value.value.strip())
                     for kw in dec.keywords
+                ) or (
+                    kind == "skip"
+                    and any(
+                        isinstance(arg, ast.Constant)
+                        and isinstance(arg.value, str)
+                        and bool(arg.value.strip())
+                        for arg in dec.args
+                    )
                 )
                 if not has_reason:
-                    return True
-    return False
+                    return kind
+    return None
 
 
 def scan_test_gaming(repo_root: Path) -> list[dict[str, Any]]:
@@ -262,25 +267,27 @@ def scan_test_gaming(repo_root: Path) -> list[dict[str, Any]]:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):
-                if _has_unjustified_skip(node.decorator_list):
+                skip_kind = _has_unjustified_skip(node.decorator_list)
+                if skip_kind:
                     findings.append(
                         {
                             "file": rel,
                             "line": node.lineno,
                             "kind": "unjustified_skip",
-                            "detail": f"@unittest.skip without reason on '{node.name}'",
+                            "detail": f"@{skip_kind} without reason on '{node.name}'",
                         }
                     )
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if not node.name.startswith("test_"):
                     continue
-                if _has_unjustified_skip(node.decorator_list):
+                skip_kind = _has_unjustified_skip(node.decorator_list)
+                if skip_kind:
                     findings.append(
                         {
                             "file": rel,
                             "line": node.lineno,
                             "kind": "unjustified_skip",
-                            "detail": f"@unittest.skip without reason on '{node.name}'",
+                            "detail": f"@{skip_kind} without reason on '{node.name}'",
                         }
                     )
                 body = node.body
@@ -307,39 +314,75 @@ def scan_test_gaming(repo_root: Path) -> list[dict[str, Any]]:
                             "detail": f"Empty test '{node.name}'",
                         }
                     )
+                is_not_none_asserts: list[ast.Assert] = []
+                total_asserts = 0
                 for sub in ast.walk(node):
-                    if (
-                        isinstance(sub, ast.Assert)
-                        and isinstance(sub.test, ast.Constant)
-                        and sub.test.value is True
-                    ):
-                        findings.append(
-                            {
-                                "file": rel,
-                                "line": sub.lineno,
-                                "kind": "trivial_assert",
-                                "detail": "Bare 'assert True'",
-                            }
-                        )
+                    if isinstance(sub, ast.Assert):
+                        total_asserts += 1
+                        if isinstance(sub.test, ast.Constant) and sub.test.value is True:
+                            findings.append(
+                                {
+                                    "file": rel,
+                                    "line": sub.lineno,
+                                    "kind": "trivial_assert",
+                                    "detail": "Bare 'assert True'",
+                                }
+                            )
+                        elif (
+                            isinstance(sub.test, ast.Compare)
+                            and isinstance(sub.test.left, ast.Constant)
+                            and sub.test.comparators
+                            and all(isinstance(c, ast.Constant) for c in sub.test.comparators)
+                        ):
+                            findings.append(
+                                {
+                                    "file": rel,
+                                    "line": sub.lineno,
+                                    "kind": "trivial_assert",
+                                    "detail": "Constant-literal comparison assertion",
+                                }
+                            )
+                        elif (
+                            isinstance(sub.test, ast.Compare)
+                            and len(sub.test.ops) == 1
+                            and isinstance(sub.test.ops[0], ast.IsNot)
+                            and len(sub.test.comparators) == 1
+                            and isinstance(sub.test.comparators[0], ast.Constant)
+                            and sub.test.comparators[0].value is None
+                        ):
+                            is_not_none_asserts.append(sub)
                     elif (
                         isinstance(sub, ast.Expr)
                         and isinstance(sub.value, ast.Call)
                         and isinstance(sub.value.func, ast.Attribute)
                         and isinstance(sub.value.func.value, ast.Name)
                         and sub.value.func.value.id == "self"
-                        and sub.value.func.attr == "assertTrue"
-                        and len(sub.value.args) == 1
-                        and isinstance(sub.value.args[0], ast.Constant)
-                        and sub.value.args[0].value is True
+                        and sub.value.func.attr.startswith(("assert", "fail"))
                     ):
-                        findings.append(
-                            {
-                                "file": rel,
-                                "line": sub.lineno,
-                                "kind": "trivial_assert",
-                                "detail": "Trivial 'self.assertTrue(True)'",
-                            }
-                        )
+                        total_asserts += 1
+                        if (
+                            sub.value.func.attr == "assertTrue"
+                            and len(sub.value.args) == 1
+                            and isinstance(sub.value.args[0], ast.Constant)
+                            and sub.value.args[0].value is True
+                        ):
+                            findings.append(
+                                {
+                                    "file": rel,
+                                    "line": sub.lineno,
+                                    "kind": "trivial_assert",
+                                    "detail": "Trivial 'self.assertTrue(True)'",
+                                }
+                            )
+                if total_asserts == 1 and len(is_not_none_asserts) == 1:
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": is_not_none_asserts[0].lineno,
+                            "kind": "trivial_assert",
+                            "detail": "Only assertion in test is 'assert ... is not None'",
+                        }
+                    )
     return findings
 
 

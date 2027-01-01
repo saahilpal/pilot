@@ -8,7 +8,6 @@ from typing import Any
 
 from pilot.agents import load_company_roster, load_roster
 from pilot.checkpoint import read_latest_checkpoint, write_checkpoint
-from pilot.handlers import default_skill_dirs
 from pilot.installer import detect_apps
 from pilot.kickoff import load_topics
 from pilot.memory import read_memory_summary
@@ -30,6 +29,7 @@ SLASH_COMMANDS: tuple[str, ...] = (
     "decisions",
     "refresh-expert",
     "docs",
+    "slop",
 )
 
 PILOT_CHAT_COMMANDS: tuple[str, ...] = (
@@ -49,6 +49,7 @@ PILOT_CHAT_COMMANDS: tuple[str, ...] = (
     "mcp",
     "writer",
     "retro",
+    "slop",
     "stop",
 )
 
@@ -233,6 +234,8 @@ def _cmd_help(root: Path) -> dict[str, Any]:
 
 
 def _cmd_setup(root: Path) -> dict[str, Any]:
+    from pilot.handlers import default_skill_dirs
+
     state = read_json(root / ".agent" / "state.json", {})
     return {
         "setup_done": bool(state.get("setup_done", False)),
@@ -367,9 +370,16 @@ def parse_chat_command(text: str) -> str | None:
     return cmd
 
 
-def dispatch_slash_command(root: Path, name: str) -> dict[str, Any]:
+def dispatch_slash_command(
+    root: Path, name: str, args: str = ""
+) -> dict[str, Any]:
     """Dispatch a Pilot slash or chat command against project root."""
-    parsed = parse_chat_command(name) or name.strip().lower()
-    _validate_command(parsed)
-    data = _HANDLERS[parsed](root)
-    return {"ok": True, "command": parsed, "data": data}
+    parsed, inline_args = parse_chat_command_with_args(name)
+    cmd_name = parsed or name.strip().lower()
+    cmd_args = args.strip() or inline_args
+    _validate_command(cmd_name)
+    data = _HANDLERS[cmd_name](root)
+    res: dict[str, Any] = {"ok": True, "command": cmd_name, "data": data}
+    if cmd_args:
+        res["args"] = cmd_args
+    return res
