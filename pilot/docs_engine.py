@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.state_machine import sha256_file
-from pilot.storage import read_json
+from pilot.storage import read_json, redact_secrets
 
 
 def render_doc_template(
@@ -141,7 +141,7 @@ def generate_handover(agent_dir: Path) -> Path:
 
     handover_path = agent_dir / "handover.md"
     handover_path.parent.mkdir(parents=True, exist_ok=True)
-    handover_path.write_text("\n".join(lines), encoding="utf-8")
+    handover_path.write_text(redact_secrets("\n".join(lines)), encoding="utf-8")
     return handover_path
 
 

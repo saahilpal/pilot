@@ -228,6 +228,8 @@ def start_new_cycle(
 
 def start_hotfix(agent_dir: Path, note: str = "hotfix") -> dict[str, Any]:
     """Fast-track directly to Build from any phase while keeping all Build guards active."""
+    if not (agent_dir / "state.json").is_file():
+        raise ValueError("Pilot is not initialized; run 'pilot init' first.")
     ok, errors = verify_state_integrity(agent_dir)
     if not ok:
         raise ValueError("; ".join(errors))

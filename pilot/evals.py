@@ -66,7 +66,7 @@ def replay_events_eval(project_root: Path, events_path: Path) -> dict[str, Any]:
                 }
             )
     return {
-        "ok": len(mismatches) == 0,
+        "ok": len(mismatches) == 0 and corrupt_lines == 0,
         "checked": checked,
         "corrupt_lines": corrupt_lines,
         "mismatches": len(mismatches),

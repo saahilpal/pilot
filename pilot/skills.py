@@ -114,6 +114,7 @@ def run_npx_skills(args: list[str], cwd: Path) -> subprocess.CompletedProcess[st
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
 
 
@@ -896,8 +897,7 @@ def sync_active_skills(
             continue
         if findings:
             skipped.append(name)
-            detail = findings[0].get("detail") or findings[0].get("kind", "blocked")
-            skipped_reasons[name] = f"quarantine scan failed: {detail}"
+            skipped_reasons[name] = f"quarantine scan failed: {findings[0]!s}"
             continue
         for troot in target_roots:
             dst = troot / name

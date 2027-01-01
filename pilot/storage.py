@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -20,6 +21,29 @@ _SEAL_FILENAME = ".state.seal.json"
 _FORBIDDEN_LOG_KEYS = frozenset(
     {"token", "tokens", "cost", "usd", "price", "secret", "password", "api_key"}
 )
+
+_REDACT_PATTERNS = (
+    (re.compile(r"\bBearer\s+\S+", re.IGNORECASE), "Bearer [REDACTED]"),
+    (
+        re.compile(r"\b(?:sk-[A-Za-z0-9_-]{4,}|ghp_[A-Za-z0-9]{4,}|AKIA[0-9A-Z]{4,})"),
+        "[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\b([A-Za-z0-9_]*(?:AWS_SECRET_ACCESS_KEY|API_KEY|SECRET|TOKEN|PASSWORD))\s*=\s*([^\s,;]+)",
+            re.IGNORECASE,
+        ),
+        r"\1=[REDACTED]",
+    ),
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask common bearer tokens, API key prefixes, and secret env assignments."""
+    out = text
+    for pat, repl in _REDACT_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
 
 
 def _pid_alive(pid: int) -> bool:
@@ -238,6 +262,8 @@ def _scrub_value(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [_scrub_value(item) for item in value]
+    if isinstance(value, str):
+        return redact_secrets(value)
     return value
 
 

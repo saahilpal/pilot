@@ -38,6 +38,14 @@ def _hook_ctx_out(is_agy: bool, event_name: str, ctx: str) -> dict[str, Any]:
     }
 
 
+def _deny_pre_tool(is_agy: bool, msg: str) -> int:
+    sys.stderr.write(f"{msg}\n")
+    if is_agy:
+        sys.stdout.write(json.dumps({"decision": "deny", "reason": msg}) + "\n")
+        return 0
+    return 2
+
+
 def _resolve_hook_root(root: Path, payload: dict[str, Any]) -> Path:
     """Resolve the repository root containing `.agent/` from root or hook payload."""
 
@@ -79,6 +87,12 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     except (OSError, ValueError):
         is_tty = False
     raw = "" if (is_session_start and is_tty) else sys.stdin.read().strip()
+    is_pre_tool = not any(
+        getattr(args, k, False)
+        for k in ("session_start", "subagent_start", "user_prompt", "stop", "post")
+    )
+    if not raw and is_pre_tool:
+        return _deny_pre_tool(is_agy, "Empty hook payload (fail-closed)")
     try:
         payload = json.loads(raw) if raw else {}
     except json.JSONDecodeError as exc:
@@ -86,15 +100,11 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
             payload = {}
         else:
             msg = f"Invalid hook JSON payload (fail-closed): {exc}"
+            if is_pre_tool:
+                return _deny_pre_tool(is_agy, msg)
             sys.stderr.write(f"{msg}\n")
             if is_agy:
-                is_non_pre = (
-                    getattr(args, "user_prompt", False)
-                    or getattr(args, "post", False)
-                    or getattr(args, "stop", False)
-                )
-                out = {} if is_non_pre else {"decision": "deny", "reason": msg}
-                sys.stdout.write(json.dumps(out) + "\n")
+                sys.stdout.write("{}\n")
                 return 0
             return 2
     if not isinstance(payload, dict):
@@ -108,19 +118,13 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     )
 
     if is_session_start:
-        out = _hook_ctx_out(
-            is_agy,
-            "SessionStart",
-            build_session_start_context(eff_root, session_id=session_id),
-        )
-        sys.stdout.write(json.dumps(out) + "\n")
+        ctx = build_session_start_context(eff_root, session_id=session_id)
+        sys.stdout.write(json.dumps(_hook_ctx_out(is_agy, "SessionStart", ctx)) + "\n")
         return 0
 
     if getattr(args, "subagent_start", False):
-        out = _hook_ctx_out(
-            is_agy, "SubagentStart", build_subagent_start_context(eff_root, payload)
-        )
-        sys.stdout.write(json.dumps(out) + "\n")
+        ctx = build_subagent_start_context(eff_root, payload)
+        sys.stdout.write(json.dumps(_hook_ctx_out(is_agy, "SubagentStart", ctx)) + "\n")
         return 0
 
     if getattr(args, "user_prompt", False):
@@ -148,7 +152,10 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
         return 0
 
     if getattr(args, "stop", False):
-        state = read_json(eff_agent_dir / "state.json", {})
+        try:
+            state = read_json(eff_agent_dir / "state.json", {})
+        except (json.JSONDecodeError, OSError):
+            state = {}
         if is_agy:
             should_continue = (
                 not payload.get("continuationActive")
@@ -171,7 +178,14 @@ def _handle_hook(args: Any, root: Path, agent_dir: Path) -> int:
     event = get_adapter(args.app).normalize_hook(payload)
     if str(event.agent_name or "").strip().lower() == "user":
         event = replace(event, agent_name="main")
-    run_id = read_json(eff_agent_dir / "state.json", {}).get("active_run_id", "default")
+    try:
+        state_data = read_json(eff_agent_dir / "state.json", {})
+    except (json.JSONDecodeError, OSError):
+        if getattr(args, "post", False):
+            state_data = {}
+        else:
+            return _deny_pre_tool(is_agy, "Corrupt .agent/state.json (fail-closed)")
+    run_id = state_data.get("active_run_id", "default")
 
     if getattr(args, "post", False):
         warnings = run_post_tool_sensors(eff_root, event.to_dict())

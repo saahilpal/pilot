@@ -387,8 +387,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor":
             data = run_doctor(root)
             hint = None if data.get("initialized", True) else "Run `pilot init` to initialize Pilot"
-            emit("doctor", bool(data["python_ok"] and data["seal_ok"]), data, as_json=as_json, next_action=hint)
-            return 0 if (data["python_ok"] and data["seal_ok"]) else 1
+            ok = bool(data["initialized"] and data["python_ok"] and data["seal_ok"])
+            emit("doctor", ok, data, as_json=as_json, next_action=hint)
+            return 0 if ok else 1
         if args.command == "phase":
             state = transition_phase(agent_dir, args.target, user_signoff=args.signoff)
             auto_checkpoint(agent_dir, f"phase:{args.target}", f"Continue in {args.target}")

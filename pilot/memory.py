@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from pilot.storage import project_lock, read_json, write_json_atomic
+from pilot.storage import project_lock, read_json, redact_secrets, write_json_atomic
 
 _MAX_RETRO_ITEMS = 5
 
@@ -193,12 +193,16 @@ def record_episode(
     """Record a structured failure/fix episode to .agent/memory/episodes.jsonl with dedup and cap."""
     now_ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     norm_files = sorted(str(f) for f in (files or []))
+    safe_task = redact_secrets(task)
+    safe_err = redact_secrets(error_signature)
+    safe_cause = redact_secrets(root_cause)
+    safe_fix = redact_secrets(fix_summary)
     ep = {
         "ts": now_ts,
-        "task": task,
-        "error_signature": error_signature,
-        "root_cause": root_cause,
-        "fix_summary": fix_summary,
+        "task": safe_task,
+        "error_signature": safe_err,
+        "root_cause": safe_cause,
+        "fix_summary": safe_fix,
         "verified": bool(verified),
         "files": norm_files,
     }
@@ -213,7 +217,7 @@ def record_episode(
                 if _episode_key(existing) == target_key:
                     existing["ts"] = now_ts
                     existing["verified"] = bool(verified)
-                    existing["fix_summary"] = fix_summary
+                    existing["fix_summary"] = safe_fix
                     ep = existing
                     updated = True
                     break

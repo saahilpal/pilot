@@ -56,7 +56,7 @@ _SHELL_SECRET_RE = re.compile(
     r"(?:^|[\s/\"'])\.env(?:\.(?!example\b)[a-zA-Z0-9_.-]+)?(?=$|[\s\"'])"
 )
 _SHELL_WRITE_RE = re.compile(
-    r"(?:>|>>|<<|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\btouch\b|\bln\b|\bchmod\b|\bdd\b|\btruncate\b|\bpatch\b|\bgit\s+(?:apply|checkout|reset)\b|\bcurl\b[^\n;&|]*\s-o\b|\bwget\b[^\n;&|]*\s-O\b|\bpython\d*(?:\.\d+)?\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
+    r"(?:>|>>|<<|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\btouch\b|\bln\b|\bchmod\b|\bdd\b|\btruncate\b|\bpatch\b|\bgit\s+(?:apply|checkout|reset|restore)\b|\bcurl\b[^\n;&|]*\s-o\b|\bwget\b[^\n;&|]*\s-O\b|\bpython\d*(?:\.\d+)?\s+-c\b|\bnode\s+-e\b|\bperl\s+-e\b|\bruby\s+-e\b)"
 )
 _SHELL_MUTATE_CMD_RE = re.compile(
     r"\b(?:mv|cp|rm|ln|rsync|tar|dd|truncate|chmod|chown"
@@ -72,11 +72,19 @@ _PIPE_TO_INTERPRETER_RE = re.compile(
 )
 _SHELL_EXEC_C_RE = re.compile(r"\b(?:sh|bash|zsh)\s+-[a-zA-Z]*c\b")
 _PYTHON_STDIN_RE = re.compile(r"\bpython\d*(?:\.\d+)?\s+-(?:\s|$)")
+_UNSANDBOXED_SCRIPT_RE = re.compile(
+    r"\b(?:python\d*(?:\.\d+)?|uv\s+run)\s+"
+    r"(?!-m\s+(?:unittest|pytest|py_compile|pilot\.cli)\b|-c\b|-\b|--help\b|-V\b|--version\b|pytest\b|unittest\b|ruff\b)"
+    r"[^\s;|&]+\.py\b"
+)
+_QUOTED_OR_FD_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'|(?:2>&1|1>&2|>&2)')
 _TESTS_PATH_RE = re.compile(r"\btests(?:/|\b)")
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bgit\s+push\b.*--force(?:-with-lease)?\b"),
     re.compile(r"\bgit\s+push\b.*\s-f\b"),
     re.compile(r"\bgit\s+push\b.*\s\+\S+"),
+    re.compile(r"\bgit\s+reset\b[^\n]*--hard\b"),
+    re.compile(r"\bgit\s+clean\b[^\n]*-[a-zA-Z]*f"),
     re.compile(r"--no-verify\b"),
     re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+(/|\.)(\s|$)"),
     re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash)\b"),
@@ -122,6 +130,11 @@ def is_secret_path(path_str: str) -> bool:
 
 def is_dangerous_command(command: str) -> bool:
     return any(pat.search(command) for pat in _DANGEROUS_CMD_PATTERNS)
+
+
+def _strip_quoted_and_fds(cmd: str) -> str:
+    """Remove fd redirections (2>&1, 1>&2, >&2) and single/double-quoted literals."""
+    return _QUOTED_OR_FD_RE.sub(" ", cmd)
 
 
 def wrap_untrusted(source: str, content: str) -> str:
@@ -255,6 +268,8 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
         agent_write_paths = list(roster[agent_name].get("write_paths", []))
 
     if command:
+        stripped_cmd = _strip_quoted_and_fds(command)
+        norm_stripped = stripped_cmd.replace("\\", "/")
         if is_dangerous_command(command):
             return False, "Blocked dangerous command by policy deny-list."
         if raw_agent != "user" and (
@@ -275,7 +290,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                         False,
                         f"Only 'maya', 'sam', or 'user' may run 'pilot writer release --force' (got '{raw_agent}').",
                     )
-                m_acq = re.search(r"\bwriter\s+acquire\s+([^\s;&|]+)", command)
+                m_acq = re.search(r"\bwriter\s+acquire\s+([^\s;&|]+)", stripped_cmd)
                 if m_acq:
                     target_raw = m_acq.group(1).strip("\"'").lower()
                     target_resolved = resolve_specialist_name(target_raw)
@@ -302,18 +317,25 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                 return False, "Blocked inline shell -c execution."
             if _PYTHON_STDIN_RE.search(command):
                 return False, "Blocked python stdin execution."
+            if _UNSANDBOXED_SCRIPT_RE.search(stripped_cmd) and not re.search(
+                r"\bpilot\s+sandbox\b", stripped_cmd
+            ):
+                return (
+                    False,
+                    "Blocked unsandboxed script execution; use 'pilot sandbox' or unittest/pytest/pilot.cli.",
+                )
 
             norm_cmd = command.replace("\\", "/")
             is_readonly_cmd = bool(
-                _READONLY_CMD_RE.match(command)
-                and not _SHELL_CHAIN_OR_REDIR_RE.search(command)
+                _READONLY_CMD_RE.match(stripped_cmd)
+                and not _SHELL_CHAIN_OR_REDIR_RE.search(stripped_cmd)
             )
             is_shell_mutating = (
                 False
                 if is_readonly_cmd
                 else bool(
-                    _SHELL_WRITE_RE.search(command)
-                    or _SHELL_MUTATE_CMD_RE.search(command)
+                    _SHELL_WRITE_RE.search(stripped_cmd)
+                    or _SHELL_MUTATE_CMD_RE.search(stripped_cmd)
                 )
             )
             if is_shell_mutating:
@@ -331,7 +353,7 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                     )
                 ):
                     return False, "Blocked shell modification of protected host config."
-                if agent_name != "tester" and _TESTS_PATH_RE.search(norm_cmd):
+                if agent_name != "tester" and _TESTS_PATH_RE.search(norm_stripped):
                     return False, f"Agent '{raw_agent}' cannot modify tests/ via shell."
                 if re.search(
                     r"\b(?:npm|pnpm|yarn|pip3?|uv\s+pip|brew|cargo|apt(?:-get)?)\s+install\b",
@@ -391,6 +413,18 @@ def evaluate_hook_policy(project_root: Path, event: dict[str, Any]) -> tuple[boo
                                 f"Single-writer lock held by '{owner}'; '{raw_agent}' cannot write via shell.",
                             )
                     shell_targets = _extract_shell_target_paths(command, project_root)
+                    if (
+                        not shell_targets
+                        and agent_write_paths is not None
+                        and "." not in agent_write_paths
+                        and re.search(
+                            r"\bgit\s+(?:reset|checkout|restore)\b", stripped_cmd
+                        )
+                    ):
+                        return (
+                            False,
+                            f"Agent '{agent_name}' cannot run repo-wide git reset/checkout/restore without scoped paths.",
+                        )
                     if shell_targets and agent_write_paths is not None:
                         if not all(
                             _path_allowed(p, agent_write_paths, project_root=project_root)
